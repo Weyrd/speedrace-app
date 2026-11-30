@@ -48,7 +48,7 @@ The app **auto-updates** itself once installed, so you only need to download it 
 
 ### Prerequisites
 
-- **[Node.js](https://nodejs.org/)** (18+) and a package manager (`pnpm` recommended, `npm` works)
+- **[Node.js](https://nodejs.org/)** (18+) and a package manager (`pnpm`)
 - **[Rust](https://rustup.rs/)** (stable toolchain)
 - The Tauri 2 platform dependencies for your OS see the
   [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/).
@@ -66,8 +66,8 @@ pnpm tauri dev
 Other useful scripts:
 
 ```bash
-pnpm dev      # frontend only (Vite, http://localhost:1420)
-pnpm build    # type-check + bundle the frontend (tsc && vite build)
+pnpm dev      # frontend only
+pnpm build 
 ```
 
 ### Build a production bundle
@@ -166,74 +166,119 @@ for each release it creating a Cahngelog.md automatically
 
 ## AI
 
-Trying to keep a list of where AI was used in the project. Not exhaustive but I try to keep it up to date
+Trying to keep a list of where AI was used in the project.
 
-Copilot inline suggestions (tab-tab) used pretty much everywhere
+I am using `Copilot inline suggestions` (tab-tab) in VSCode. 
 
-All tests, in every app (app, API, web), were generated
+### My take on AI :
+I started this project aroudn the same time i was forced to use AI at work to code almost everything, its like my litte escape.
+Using AI to generate anything like text, images, ideas, vidéos, support, anything related to creativity is a big NO. Why would you even do that. I consider coding as a creative process, why this over that, how to structure this is something that i am looking for and AI is taking it away.
 
-AI generation used for:
+In this projet I am just enjoying coding by hand and messing around. I can happen that i use it punctually to help me learn new things as coding is always learning new stuff :
+For instance i used it in the beginning to make myself a tutorial on how to implement route adapted to a proper Rust architecture step by step (handler, service etc). It is usefull to adapt generic tutorial to your own project to learn.
 
-**App:**
+For non-creative part i can use it punctually like generating tests and bruno route api (its a postman like tool to test API routes). Writting tests is repetitve and boring to me even if some peoples can enjoy that. It is still a side-project and i do want to enjoy it.
 
-- almost all documentation
-- ffmpeg recompile to build it smaller (pull + build script, `src-tauri/scripts/build-ffmpeg.ps1`)
+Another points on how AI is shit: 
+I tried once to use it to generate some mockups but it was a disaster: 
+<details>
+<summary>Generated pages and mockups</summary>
+
+![Generated admin stats page](docs/screenshots/admin_stats.png)
+*Admin stats page, generated*
+
+![Lobby creation mockup](docs/screenshots/lobby_creation_mockup.png)
+*Lobby creation mockup, based on the cat picker and time selector screens*
+
+![Lobby waiting mockup](docs/screenshots/lobby_waiting_mockup.png)
+*Lobby waiting mockup*
+
+![Result page mockup](docs/screenshots/result_page_mockup.png)
+*Result page mockup*
+
+</details>
+
+
+> "yOu jUst dOnt kNow hOw tO uSe iT, iTs wAy BetTeR tHan yOu" _jean-michel random AI bro_
+
+I dont care its not somehting i want to learn anyway.
+
+As i am a very bad designer, when i have no idea how to do something, i am taking (heavy) inspiration from others website like speedrun.com or other game websites (satifactory), others games (bingo result are heavily inspired by Age of Empire 3), HL2 etc. If some pages are unclear or confusing or if you want to propose idea you are welcome!
+
+Now it still can happen that i use it to help me on some debug sessions or precise point and here i'm trying to keep a exhaustive list of where it was used precisely to be as much transparent as possible. If some content was AI generated in a commit i am adding a (AI) in the commit message.
+### List where AI was used and for what purpose :
+#### **App:**
+
+- FFMPEG recompile to build it smaller (pull + build script 100% generated, `src-tauri/scripts/build-ffmpeg.ps1`) and help to understand some ffmpeg flags (_wth is that description_) :
   <img src="docs/screenshots/fmpeg.png" alt="" width="320" />
-  <details><summary>wth is that</summary></details>
-- a few debug sessions, like keybind matching physical keycode + layout stuff (azerty, qwerty, mac keyboard...)
-- write logs
-- debug AMD encoder (black screen)
-- the architecture for loading autosplitter/livesplit + counters (disable via api, etc). It's a bit of a mess honestly, not sure it was worth it
-- clock resync match web
-- CI/CD
+  
+- Logs in app (I dont have a passion for writting logs as well)
+- CI/CD: build dev version of the app
+- Help on some architecture to inject the autopslitter/livesplit and listen to counter (5 bug fixed/+150 new bugs)
 
-**API:**
+##### Debug session :
+  - AMD encoder (black screen)
+  - Clock resync (web vs app) there was a drift between the two clock i coulndt find.
+  - Matching keycode physical vs layout (azerty, qwerty, mac keyboard...)
 
-- global architecture / separation of concerns (first time using rust)
-  <details><summary>spoiler</summary>I should've just followed the dotnet conventions i already knew, find it cleaner..if a rust dev wants to help or propose refactor yes but be readyn to suffer</details>
-- all bruno collections, generated (`~docs/test` postman but better)
-- import route / category editor batch route
-- assisted on event stats triggers get called everywhere they need to be
-- probably a few debug sessions too
-- similarity algorithm for bingo goals (see `src/services/bingo/similarity.rs`)
-- bingo PlayerSlot ident system (lookup mongodb) typed builder
-- generate schema of requests automatically via openapi to check them in bruno
-- seeding test data race/bingo etc
+#### **API:**
 
-  **Web:**
+- Questions about general architecture for Rust (I came from .NET/Nest/Next)
+- Stats triggered events are generated (I dont have passion for stats either)
+- Help sor a similarity algorithm for Bingo Goals (see `src/services/bingo/similarity.rs`)
 
-- translation i18n
-- almost all admin/mod stats components (heatmap, graphs, etc), generated (disclaimer on the page)
+##### Debug sessions:
+  -  A typed helper for MongoDB (lookup) array filters when updating several bingo players in one query (PlayerSlot)
+  - The import route from speedrun.com to import a game/category (Only I can call this route, its to importe merge, replace game in database. Lots of problemes linked in the point below as it is the same logic for both)
+  - The batch update route for category editor (As its meddling with temporaries id, moves, renames, delete in precise order, there was a lot of edges cases or some weird behavior i coulndt understand)
+
+##### Tests generated:
+  - All tests are generated
+  - Bruno routes/script
+  - Seeding test data (races, bingo...)
+  - Generator Schema from openApi for automatic test via bruno in CI
+
+  #### **Web:**
+
+- Translation (i18n) in French are generated (Even though im french. I am doing the english one and generate the french one, its a big json file with all the keys.)
+  
+- Algorithm to sort Bingo Teams players in collums (left/right) depending of: number of players, number of teams, size of teams etc. First time I showed it: "NGL its confusing.. its working but its not clear" _a friend_. As i am thinkng of a new design for Bingo teams, there will be a rework and this will be deleted.
+- Analysis lobby domain separation refactor when adding Bingo mode
+- Category picker: I made two version on the first design lobby creation page and list had two design. AI merged them.
+- SEO: Search Engine Optimization: How to make google bot crawler happy, modify some settings like not having to meta tag title, adapt cloudlfare etc. It's basically lots of keywords and meta tags.
+
+
+##### Components generated:
+  - Admin panel user to chose the role (Generated for an evening to be able to test some features with a friend i never took time to redo it but i will as its really crumped/yerk)
+  - roadmap & leaderboard placeholders
+  - egg y=-64 particule effect (As its related to MC, its not even looking ok, it was pure laziness from me and i am sorry for that, ill redo it one day)
+  - panel effects workshop (Only admin and only on DEV build) Its a helper to create and test effects like fireworks, confettis, particles etc.
+  - Almost all the Admin Stats components (heatmap, graphs, ect) Ill redo it one day by hand, but im not passionate enough about stats to do it for now its low priority.
   <img src="docs/screenshots/admin_stats.png" alt="" width="320" />
-- assisted on category editor batch
-- admin panel for users (roles & bans, only one shortpage)
-- debugged RaceTimeline results (scale-to-time button/limit/readable, bezier lines...)
-- roadmap & leaderboard placeholders
-- cat picker: had two versions, AI merged them
-- algorithm to sort team bingo in right and left collum depening of size, number of player, number of team..
-- refactor domain separation lobby (codebase)
-- ci check dtos drift cron against back openapi
-- component tier coverage picker for bingo goal
-- find all the aria label missing for accessibility
-- Lint ratchet -> configure elsint to check pattern problem in codebase
 
-⚠️ Also used for maquettes/mockups on complex layout & UX: timeline results, old lobby creation (redone by hand later, complete rework by hand since then execpt setting row), lobby waiting screen, how to "fold" streams in `/live` view.
+##### Debug sessions:
+  - RaceTimeline result (scale-to-time button/limit/readable and bezier lines)
+  - Debug category editor batch (cf API section above)
 
-Figma hates me whenever I try to use it, comes out looking horrible. If you want to help with mockups or design ideas, i`d love that.
+##### Helpers:
+  - Lint ratchet: help to configure eslint to fail on some pattern
+  - Find all missing aria-label for accessibility
+  - CI check DTOs drift with the OpenAPI generated by the backend (cf API section)
 
-Web scaffolding was fully automated by the x2pip CLI (vite, tailwind, i18n, react router/query, shadcn primitives, table primitives, zod, navbar...), no AI there
+##### Remade by hands later:
+ - ~~Tier coverage picker for bingo goal~~ Redo by hand since then.
 
-Probably used in a few other spots too. I dont pay for any openai/claude/whatever subscription and try to mostly use it to assist on technical decisions and implementation direction rather than to write code for me. It does write one-off scripts (like the ffmpeg build) or basic components (stat graphs, charts...), and helps with debugging
 
-(Massive use of tab-tab though)
+### Setup
+No AI was used to setup the project Web scaffolding was fully automated by the x2pip CLI (vite, tailwind, i18n, react router/query, shadcn primitives, table primitives, zod, navbar...). Its a helper i made for myself to start quickly small projects.
 
-### Ex maquette and generated page
+### TLDR AI;
+Peoples who use AI generative over creative process are just lazy idiots or incompetent peoples not in love with what they are doing.
 
-- admin page stats generated
-  <img src="docs/screenshots/admin_stats.png" alt="" width="320" />
-- lobby creation maquette (based on a few screens like the cat picker and time selector)
-  <img src="docs/screenshots/lobby_creation_mockup.png" alt="" width="320" />
-- lobby waiting maquette
-  <img src="docs/screenshots/lobby_waiting_mockup.png" alt="" width="320" />
-- result page maquette
-  <img src="docs/screenshots/result_page_mockup.png" alt="" width="320" />
+I do not pay for any openai/claude/gemini/whatever subscription.
+
+Copilote Inline suggestions was used, some AI was used to generate one-off scripts (ffmpeg), help and debug session, tests and logs and some components that you can count with one hand (stats, 1 effects, 1 logic team compoenent)
+Every single use of AI is documented in this readme and in the commit message (AI) when it was used.
+
+I consider coding as a creative process, and this project is like my little escape from work mindset in 2026.
+
