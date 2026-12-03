@@ -3,6 +3,10 @@ on:
   push:
     branches: [dev]
 
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+
 jobs:
   prepare-release:
     runs-on: ubuntu-22.04
@@ -74,6 +78,7 @@ jobs:
             name: Windows
     name: Build – ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -93,6 +98,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          key: ${{ contains(matrix.args, 'x86_64') && 'x86_64' || 'native' }}
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
