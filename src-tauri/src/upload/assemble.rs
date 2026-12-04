@@ -7,6 +7,16 @@ use tauri::AppHandle;
 
 type Segments = Vec<((u32, u32), PathBuf)>;
 
+fn drop_unlisted_before_last_run(art: &ReplayArtifacts, mut segments: Segments) -> Segments {
+    let Some(last_run) = segments.last().map(|(k, _)| k.0) else {
+        return segments;
+    };
+    let keys: Vec<(u32, u32)> = segments.iter().map(|(k, _)| *k).collect();
+    let listed = art.segment_durations(&keys);
+    segments.retain(|(k, _)| k.0 == last_run || listed.contains_key(k));
+    segments
+}
+
 fn apply_trim_plan(art: &ReplayArtifacts, segments: Segments) -> (Segments, i64) {
     let Some(plan) = art.trim_plan() else {
         mlog!(LogCat::Api, "[upload] no trim plan, uploading untrimmed");
@@ -66,6 +76,7 @@ pub(super) async fn assemble(app: &AppHandle, base: &Path) -> Result<PathBuf, St
     if segments.is_empty() {
         return Err(format!("replay segments missing: {}", base.display()));
     }
+    let segments = drop_unlisted_before_last_run(&art, segments);
     let (segments, head_trim_ms) = apply_trim_plan(&art, segments);
     let raw: Vec<PathBuf> = segments.iter().map(|(_, p)| p.clone()).collect();
 
@@ -81,32 +92,33 @@ pub(super) async fn assemble(app: &AppHandle, base: &Path) -> Result<PathBuf, St
     }
 
     let (spliced, splices, expected) = with_fillers(app, &art, &keyed, head_trim_ms).await;
-    let out = concat_parts(app, &art, base, &spliced).await?;
-    match validate(&out, &splices, expected, spliced.len()).await {
-        Ok(()) => Ok(out),
-        Err(e) => {
-            mlog!(
-                LogCat::Api,
-                "[upload] assembly invalid ({e}), rebuilding from untrimmed segments"
-            );
-            let _ = std::fs::remove_file(&out);
-            concat_parts(app, &art, base, &raw).await
-        }
+    let mut joined = concat_parts(app, &art, &spliced).await?;
+    if let Err(e) = validate(&joined, &splices, expected, spliced.len()).await {
+        mlog!(
+            LogCat::Api,
+            "[upload] assembly invalid ({e}), rebuilding from untrimmed segments"
+        );
+        let _ = std::fs::remove_file(&joined);
+        joined = concat_parts(app, &art, &raw).await?;
     }
+    std::fs::rename(&joined, base).map_err(|e| format!("replay rename failed: {e}"))?;
+    Ok(base.to_path_buf())
 }
 
 async fn concat_parts(
     app: &AppHandle,
     art: &ReplayArtifacts,
-    base: &Path,
     parts: &[PathBuf],
 ) -> Result<PathBuf, String> {
     let list_path = art.concat_list_path();
-    let out_path = base.to_path_buf();
+    let out_path = art.joined_path();
 
     let list: String = parts
         .iter()
-        .map(|p| format!("file '{}'\n", p.display().to_string().replace('\\', "/")))
+        .map(|p| {
+            let path = p.display().to_string().replace('\\', "/");
+            format!("file '{}'\n", path.replace('\'', "'\\''"))
+        })
         .collect();
     std::fs::write(&list_path, list).map_err(|e| format!("concat list write failed: {e}"))?;
 

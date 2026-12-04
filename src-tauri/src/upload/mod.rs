@@ -161,7 +161,7 @@ pub fn spawn(
 
 pub fn spawn_local_assembly(app: &AppHandle, state: &SharedState) {
     let base = {
-        let guard = state.lock_state();
+        let mut guard = state.lock_state();
         let local = guard
             .lobby
             .as_ref()
@@ -169,7 +169,7 @@ pub fn spawn_local_assembly(app: &AppHandle, state: &SharedState) {
         if !local {
             return;
         }
-        guard.replay_base.clone()
+        guard.replay_base.take()
     };
     let Some(base) = base else {
         return;
@@ -179,17 +179,6 @@ pub fn spawn_local_assembly(app: &AppHandle, state: &SharedState) {
     let state = state.clone();
     tauri::async_runtime::spawn(async move {
         crate::stream::shutdown(&app, &state, true).await;
-        let owned = {
-            let mut guard = state.lock_state();
-            let same = guard.replay_base.as_ref() == Some(&base);
-            if same {
-                guard.replay_base = None;
-            }
-            same
-        };
-        if !owned {
-            return;
-        }
         match assemble(&app, &base).await {
             Ok(file) => {
                 if let Some(a) = ReplayArtifacts::open(&base) {

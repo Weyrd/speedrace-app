@@ -119,8 +119,19 @@ impl ReplayArtifacts {
         m
     }
 
+    pub(crate) fn run_end_ms(&self, run: u32) -> Option<i64> {
+        read_list(&self.dir.join(list_name(run)))
+            .iter()
+            .map(|l| (l.end * 1000.0) as i64)
+            .max()
+    }
+
     pub(crate) fn head_trim_path(&self) -> PathBuf {
         self.dir.join("head_trimmed.mp4")
+    }
+
+    pub(crate) fn joined_path(&self) -> PathBuf {
+        self.dir.join("joined.mp4")
     }
 
     pub(crate) fn filler_path(&self, after_run: u32) -> PathBuf {
@@ -187,7 +198,6 @@ fn read_trim_plan(dir: &Path) -> Option<TrimPlan> {
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub(crate) struct RunAnchor {
     pub anchor_ms: i64,
-    pub last_end_ms: i64,
 }
 
 fn anchor_path(dir: &Path, run: u32) -> PathBuf {
@@ -206,7 +216,6 @@ pub(crate) async fn supervise_run(
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut anchor_ms: Option<i64> = None;
-    let mut last_end_ms: i64 = 0;
     let mut lines: Vec<SegmentLine> = Vec::new();
     let mut read_pos: u64 = 0;
     let mut pruned: usize = 0;
@@ -225,9 +234,6 @@ pub(crate) async fn supervise_run(
                 let sample = now_server - (l.end * 1000.0) as i64;
                 anchor_ms = Some(anchor_ms.map_or(sample, |a: i64| a.min(sample)));
             }
-            last_end_ms = fresh
-                .last()
-                .map_or(last_end_ms, |l| (l.end * 1000.0) as i64);
             lines.extend(fresh);
             read_pos = next_pos;
         }
@@ -276,10 +282,7 @@ pub(crate) async fn supervise_run(
     }
 
     let Some(anchor_ms) = anchor_ms else { return };
-    let a = RunAnchor {
-        anchor_ms,
-        last_end_ms,
-    };
+    let a = RunAnchor { anchor_ms };
     if let Err(e) = serde_json::to_string(&a)
         .map_err(|e| e.to_string())
         .and_then(|s| std::fs::write(anchor_path(&run.dir, run_idx), s).map_err(|e| e.to_string()))

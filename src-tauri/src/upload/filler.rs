@@ -95,8 +95,9 @@ pub(super) async fn with_fillers(
         let run = key.0;
         let crossed = prev.filter(|prev_run| *prev_run != run);
         if let Some(prev_run) = crossed {
-            if let Some((a, b)) = art.anchor(prev_run).zip(art.anchor(run)) {
-                let gap = b.anchor_ms - (a.anchor_ms + a.last_end_ms);
+            let ends = art.anchor(prev_run).zip(art.run_end_ms(prev_run));
+            if let Some(((a, end_ms), b)) = ends.zip(art.anchor(run)) {
+                let gap = b.anchor_ms - (a.anchor_ms + end_ms);
                 if gap > MAX_FILLER_MS {
                     mlog!(LogCat::Api, "[upload] gap {gap}ms too large, not filling");
                 } else if gap > 0 {
