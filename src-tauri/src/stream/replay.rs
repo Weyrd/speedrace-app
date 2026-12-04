@@ -210,7 +210,7 @@ pub(crate) async fn supervise_run(
     let mut lines: Vec<SegmentLine> = Vec::new();
     let mut read_pos: u64 = 0;
     let mut pruned: usize = 0;
-    let mut planned = false;
+    let mut planned = read_trim_plan(&run.dir).is_some();
 
     loop {
         tokio::select! {

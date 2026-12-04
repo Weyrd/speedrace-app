@@ -140,6 +140,7 @@ pub fn handle_message(raw: &str, app: &AppHandle, state: &SharedState) {
                 guard.pending_finish = None;
             }
             crate::stream::shutdown_spawn(app, state);
+            crate::upload::spawn_local_assembly(app, state);
             let _ = app.emit(WS_PLAYER_RESULT, payload);
         }
 

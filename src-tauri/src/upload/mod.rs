@@ -4,6 +4,7 @@ mod resumable;
 
 use crate::events::UPLOAD_STATUS;
 use crate::logging::{mlog, LogCat};
+use crate::models::lobby::RaceType;
 use crate::state::{LockGlobalState, SharedState};
 use crate::stream::replay::ReplayArtifacts;
 use crate::ws::messages::UploadUnavailableReason;
@@ -155,6 +156,49 @@ pub fn spawn(
             }
         }
         state.lock_state().upload = None;
+    });
+}
+
+pub fn spawn_local_assembly(app: &AppHandle, state: &SharedState) {
+    let base = {
+        let guard = state.lock_state();
+        let local = guard
+            .lobby
+            .as_ref()
+            .is_some_and(|l| l.race_type != RaceType::Ranked);
+        if !local {
+            return;
+        }
+        guard.replay_base.clone()
+    };
+    let Some(base) = base else {
+        return;
+    };
+
+    let app = app.clone();
+    let state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        crate::stream::shutdown(&app, &state, true).await;
+        let owned = {
+            let mut guard = state.lock_state();
+            let same = guard.replay_base.as_ref() == Some(&base);
+            if same {
+                guard.replay_base = None;
+            }
+            same
+        };
+        if !owned {
+            return;
+        }
+        match assemble(&app, &base).await {
+            Ok(file) => {
+                if let Some(a) = ReplayArtifacts::open(&base) {
+                    a.discard();
+                }
+                mlog!(LogCat::Api, "[replay] assembled: {}", file.display());
+            }
+            Err(e) => mlog!(LogCat::Api, "[replay] assembly failed: {e}"),
+        }
     });
 }
 

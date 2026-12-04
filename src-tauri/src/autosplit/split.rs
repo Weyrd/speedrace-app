@@ -130,6 +130,7 @@ fn fire_split_impl(app: &AppHandle, state: &SharedState, force_skip: bool) {
                             g.run_start_instant = None;
                         }
                         crate::stream::shutdown(&app, &state, true).await;
+                        crate::upload::spawn_local_assembly(&app, &state);
                         let _ = app.emit(WS_PLAYER_RESULT, result);
                     }
                     Err(e) => {
