@@ -38,12 +38,14 @@ pub struct PendingFinish {
     pub lobby_id: String,
     pub finishing_time_ms: u64,
     pub run_started_at_ms: Option<i64>,
+    pub start_rebuild: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PendingRunStarted {
     pub lobby_id: String,
     pub run_start_instant: i64,
+    pub start_rebuild: bool,
     pub elapsed_at_capture_ms: i64,
     pub captured_at: Instant,
 }
@@ -55,6 +57,7 @@ pub struct PendingSplit {
     pub segment_name: String,
     pub start_ms: u64,
     pub end_ms: u64,
+    pub before_gun_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +66,7 @@ pub struct BufferedEarlySplit {
     pub split_index: u32,
     pub segment_name: String,
     pub is_final: bool,
+    pub passed_at: Instant,
 }
 
 pub struct GlobalState {
@@ -74,6 +78,7 @@ pub struct GlobalState {
     pub clock_offset_ms: i64,
     pub clock_anchor: Option<(Instant, i64)>,
     pub run_start_instant: Option<i64>,
+    pub start_rebuild: bool,
     pub run_active: bool,
 
     pub run_forfeited: bool,
@@ -130,6 +135,7 @@ impl GlobalState {
             clock_offset_ms: 0,
             clock_anchor: None,
             run_start_instant: None,
+            start_rebuild: false,
             run_active: false,
             run_forfeited: false,
             pending_run_started: None,

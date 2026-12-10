@@ -56,6 +56,9 @@ pub fn start_durable_finish(
             lobby_id,
             finishing_time_ms,
             run_started_at_ms: guard.run_start_instant,
+            start_rebuild: guard
+                .run_start_instant
+                .map(|_| guard.start_rebuild),
         });
         if guard.retry.finish {
             return;
@@ -82,6 +85,7 @@ async fn durable_finish_loop(app: AppHandle, state: SharedState) {
             &pending.lobby_id,
             pending.finishing_time_ms,
             pending.run_started_at_ms,
+            pending.start_rebuild,
         )
         .await
         {

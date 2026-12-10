@@ -223,7 +223,7 @@ Now it still can happen that i use it to help me on some debug sessions or preci
 
 #### **API:**
 
-- Questions about general architecture for Rust (I came from .NET/Nest/Next)
+- Questions about general architecture for Rust & test (I came from .NET/Nest/Next)
 - Stats triggered events are generated (I dont have passion for stats either)
 - Help sor a similarity algorithm for Bingo Goals (see `src/services/bingo/similarity.rs`)
 
@@ -237,6 +237,7 @@ Now it still can happen that i use it to help me on some debug sessions or preci
   - Bruno routes/script
   - Seeding test data (races, bingo...)
   - Generator Schema from openApi for automatic test via bruno in CI
+  - Stats rebuild tool (migrate data to stocked counters)
 
   #### **Web:**
 
@@ -253,8 +254,7 @@ Now it still can happen that i use it to help me on some debug sessions or preci
   - roadmap & leaderboard placeholders
   - egg y=-64 particule effect (As its related to MC, its not even looking ok, it was pure laziness from me and i am sorry for that, ill redo it one day)
   - panel effects workshop (Only admin and only on DEV build) Its a helper to create and test effects like fireworks, confettis, particles etc.
-  - Almost all the Admin Stats components (heatmap, graphs, ect) Ill redo it one day by hand, but im not passionate enough about stats to do it for now its low priority.
-  <img src="docs/screenshots/admin_stats.png" alt="" width="320" />
+
 
 ##### Debug sessions:
   - RaceTimeline result (scale-to-time button/limit/readable and bezier lines)
@@ -267,6 +267,10 @@ Now it still can happen that i use it to help me on some debug sessions or preci
 
 ##### Remade by hands later:
  - ~~Tier coverage picker for bingo goal~~ Redo by hand since then.
+ - Almost all the Admin Stats components (heatmap, graphs, ect) Ill redo it one day by hand, but im not passionate enough about stats to do it for now its low priority.
+  <img src="docs/screenshots/admin_stats.png" alt="" width="320" />
+  // TODO ajouter tout les screen
+  Remade during the pass of official stats on /games/ and users/profile/
 
 
 ### Setup

@@ -61,7 +61,12 @@ impl Timer for SpeedraceTimer {
     }
 
     fn start(&mut self) {
-        crate::autosplit::run_started::mark_run_start(&self.app, &self.state, now_epoch_ms());
+        crate::autosplit::run_started::mark_run_start(
+            &self.app,
+            &self.state,
+            now_epoch_ms(),
+            false,
+        );
     }
     fn skip_split(&mut self) {}
     fn undo_split(&mut self) {
@@ -111,7 +116,7 @@ impl Timer for SpeedraceTimer {
             }
             now_epoch_ms() - igt
         };
-        crate::autosplit::run_started::mark_run_start(&self.app, &self.state, at);
+        crate::autosplit::run_started::mark_run_start(&self.app, &self.state, at, true);
     }
     fn pause_game_time(&mut self) {}
     fn resume_game_time(&mut self) {}

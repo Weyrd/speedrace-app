@@ -6,7 +6,7 @@ use crate::models::AppState;
 use crate::state::{
     AutosplitSource, BufferedEarlySplit, LockGlobalState, PendingSplit, SharedState,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[derive(serde::Serialize, Clone)]
@@ -174,6 +174,7 @@ fn fire_split_impl(app: &AppHandle, state: &SharedState, force_skip: bool) {
                         segment_name,
                         start_ms,
                         end_ms,
+                        before_gun_ms: None,
                     },
                 );
             }
@@ -200,7 +201,12 @@ fn fire_split_impl(app: &AppHandle, state: &SharedState, force_skip: bool) {
 }
 
 pub fn buffer_early_split(app: &AppHandle, state: &SharedState) {
-    crate::autosplit::run_started::mark_run_start(app, state, crate::autosplit::now_epoch_ms());
+    crate::autosplit::run_started::mark_run_start(
+        app,
+        state,
+        crate::autosplit::now_epoch_ms(),
+        true,
+    );
 
     let mut guard = state.lock_state();
     let Some(lobby) = guard.lobby.as_ref() else {
@@ -223,6 +229,7 @@ pub fn buffer_early_split(app: &AppHandle, state: &SharedState) {
         split_index: index,
         segment_name,
         is_final,
+        passed_at: Instant::now(),
     });
 }
 
@@ -246,11 +253,12 @@ pub fn flush_early_splits(app: &AppHandle, state: &SharedState) {
             bs.split_index,
             bs.segment_name,
             bs.is_final,
+            Some(bs.passed_at),
         );
     }
 }
 
-pub fn fire_prestart_split(app: &AppHandle, state: &SharedState) {
+pub fn fire_prestart_split(app: &AppHandle, state: &SharedState, passed_at: Option<Instant>) {
     let (lobby_id, split_index, segment_name, is_final) = {
         let mut guard = state.lock_state();
         if guard.app_state != AppState::RaceInProgress {
@@ -277,7 +285,15 @@ pub fn fire_prestart_split(app: &AppHandle, state: &SharedState) {
         (lobby_id, index, segment_name, is_final)
     };
 
-    emit_prestart_split(app, state, lobby_id, split_index, segment_name, is_final);
+    emit_prestart_split(
+        app,
+        state,
+        lobby_id,
+        split_index,
+        segment_name,
+        is_final,
+        passed_at,
+    );
 }
 
 fn emit_prestart_split(
@@ -287,7 +303,14 @@ fn emit_prestart_split(
     split_index: u32,
     segment_name: String,
     is_final: bool,
+    passed_at: Option<Instant>,
 ) {
+    let before_gun_ms = passed_at.and_then(|passed| {
+        let g = state.lock_state();
+        let passed_ms = g.server_now_ms() - passed.elapsed().as_millis() as i64;
+        g.race_start_at
+            .map(|start| (start - passed_ms).max(0) as u64)
+    });
     let _ = app.emit(
         SPLIT_FIRED,
         SplitFiredPayload {
@@ -306,6 +329,7 @@ fn emit_prestart_split(
             segment_name,
             start_ms: 0,
             end_ms: 0,
+            before_gun_ms,
         },
     );
     if is_final {

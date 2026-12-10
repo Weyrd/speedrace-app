@@ -164,6 +164,8 @@ struct FinishPlayerBody {
     finishing_time_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_started_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_rebuild: Option<bool>,
 }
 
 pub async fn submit_finish(
@@ -171,6 +173,7 @@ pub async fn submit_finish(
     lobby_id: &str,
     finishing_time_ms: u64,
     run_started_at_ms: Option<i64>,
+    start_rebuild: Option<bool>,
 ) -> PostOutcome<PlayerResult> {
     authed_post_body_json_outcome(
         app,
@@ -178,6 +181,7 @@ pub async fn submit_finish(
         &FinishPlayerBody {
             finishing_time_ms,
             run_started_at_ms,
+            start_rebuild,
         },
         "finished",
     )
@@ -187,17 +191,22 @@ pub async fn submit_finish(
 #[derive(Serialize)]
 struct RunStartedBody {
     elapsed_ms: i64,
+    start_rebuild: bool,
 }
 
 pub async fn submit_run_started(
     app: &AppHandle,
     lobby_id: &str,
     elapsed_ms: i64,
+    start_rebuild: bool,
 ) -> PostOutcome<()> {
     authed_post_body_void_outcome(
         app,
         &config::lobby_run_started_path(lobby_id),
-        &RunStartedBody { elapsed_ms },
+        &RunStartedBody {
+            elapsed_ms,
+            start_rebuild,
+        },
         "run_started",
     )
     .await
@@ -348,6 +357,8 @@ struct SubmitSplitBody<'a> {
     segment_name: &'a str,
     start_ms: u64,
     end_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before_gun_ms: Option<u64>,
 }
 
 pub async fn submit_split(app: &AppHandle, split: &crate::state::PendingSplit) -> PostOutcome<()> {
@@ -359,6 +370,7 @@ pub async fn submit_split(app: &AppHandle, split: &crate::state::PendingSplit) -
             segment_name: &split.segment_name,
             start_ms: split.start_ms,
             end_ms: split.end_ms,
+            before_gun_ms: split.before_gun_ms,
         },
         "split",
     )

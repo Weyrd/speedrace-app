@@ -4,13 +4,19 @@ use crate::logging::{mlog, LogCat};
 use crate::state::{LockGlobalState, PendingRunStarted, SharedState};
 use std::time::Duration;
 
-pub fn mark_run_start(app: &tauri::AppHandle, state: &SharedState, instant: i64) {
+pub fn mark_run_start(
+    app: &tauri::AppHandle,
+    state: &SharedState,
+    instant: i64,
+    start_rebuild: bool,
+) {
     let pending = {
         let mut g = state.lock_state();
         if g.run_start_instant.is_some() {
             return;
         }
         g.run_start_instant = Some(instant);
+        g.start_rebuild = start_rebuild;
         let Some(lobby) = g.lobby.as_ref() else {
             return;
         };
@@ -19,6 +25,7 @@ pub fn mark_run_start(app: &tauri::AppHandle, state: &SharedState, instant: i64)
         PendingRunStarted {
             lobby_id,
             run_start_instant: instant,
+            start_rebuild,
             elapsed_at_capture_ms: (now_epoch_ms() - instant).max(0),
             captured_at: std::time::Instant::now(),
         }
@@ -68,7 +75,14 @@ async fn durable_run_started_loop(app: tauri::AppHandle, state: SharedState) {
     } {
         let elapsed_ms =
             pending.elapsed_at_capture_ms + pending.captured_at.elapsed().as_millis() as i64;
-        match crate::api::lobby::submit_run_started(&app, &pending.lobby_id, elapsed_ms).await {
+        match crate::api::lobby::submit_run_started(
+            &app,
+            &pending.lobby_id,
+            elapsed_ms,
+            pending.start_rebuild,
+        )
+        .await
+        {
             PostOutcome::Ok(()) | PostOutcome::Rejected(_) => {
                 let mut g = state.lock_state();
                 let superseded = g

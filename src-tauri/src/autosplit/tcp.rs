@@ -78,6 +78,7 @@ pub async fn poll_loop(
     let mut forced_start = false;
     let mut run_start_captured = false;
     let mut saw_not_running = false;
+    let mut pre_gun_passages: Option<Vec<Option<std::time::Instant>>> = None;
     let mut tick: u32 = 0;
 
     let mut was_committed =
@@ -167,7 +168,7 @@ pub async fn poll_loop(
             }
         } else if index >= 0 && !run_start_captured {
             if saw_not_running {
-                crate::autosplit::run_started::mark_run_start(&app, &state, now_epoch_ms());
+                crate::autosplit::run_started::mark_run_start(&app, &state, now_epoch_ms(), false);
                 run_start_captured = true;
             } else {
                 if writer.write_all(b"getcurrenttime\r\n").await.is_err() {
@@ -190,10 +191,21 @@ pub async fn poll_loop(
                         now_epoch_ms(),
                         elapsed,
                     );
-                    crate::autosplit::run_started::mark_run_start(&app, &state, at);
+                    crate::autosplit::run_started::mark_run_start(&app, &state, at, true);
                     run_start_captured = true;
                 }
             }
+        }
+
+        if !committed || just_committed {
+            pre_gun_passages = match (pre_gun_passages.take(), usize::try_from(index)) {
+                (_, Err(_)) => Some(Vec::new()),
+                (None, Ok(seen)) => Some(vec![None; seen]),
+                (Some(mut passages), Ok(seen)) => {
+                    passages.resize(seen, Some(std::time::Instant::now()));
+                    Some(passages)
+                }
+            };
         }
 
         if fire && index < 0 && !forced_start {
@@ -219,8 +231,11 @@ pub async fn poll_loop(
                             LogCat::LiveSplit,
                             "[livesplit-tcp] pre-gun early start: {index} completed split(s) -> 0/0"
                         );
-                        for _ in 0..index {
-                            crate::autosplit::split::fire_prestart_split(&app, &state);
+                        for k in 0..index as usize {
+                            let passed_at = pre_gun_passages
+                                .as_ref()
+                                .and_then(|p| p.get(k).copied().flatten());
+                            crate::autosplit::split::fire_prestart_split(&app, &state, passed_at);
                         }
                     } else {
                         mlog!(
