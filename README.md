@@ -267,10 +267,27 @@ Now it still can happen that i use it to help me on some debug sessions or preci
 
 ##### Remade by hands later:
  - ~~Tier coverage picker for bingo goal~~ Redo by hand since then.
- - Almost all the Admin Stats components (heatmap, graphs, ect) Ill redo it one day by hand, but im not passionate enough about stats to do it for now its low priority.
-  <img src="docs/screenshots/admin_stats.png" alt="" width="320" />
-  // TODO ajouter tout les screen
-  Remade during the pass of official stats on /games/ and users/profile/
+ - ~~Almost all the Admin Stats components (heatmap, graphs, ect) Ill redo it one day by hand, but im not passionate enough about stats to do it for now its low priority.~~ Remade during the pass of stats on /games/ and users/profile/
+  <details>
+  <summary>Before</summary>
+
+  <img src="docs/screenshots/stats_before_platform.png" alt="Generated platform dashboard" width="320" />
+  <img src="docs/screenshots/stats_before_platform_2.png" alt="Generated platform dashboard, runs and community" width="320" />
+  <img src="docs/screenshots/stats_before_game.png" alt="Generated game dashboard" width="320" />
+  <img src="docs/screenshots/stats_before_game_2.png" alt="Generated game dashboard, bingo" width="320" />
+
+  </details>
+  <details>
+  <summary>After</summary>
+
+  <img src="docs/screenshots/stats_after_platform_overview.png" alt="Platform dashboard, overview" width="320" />
+  <img src="docs/screenshots/stats_after_platform_lobbies.png" alt="Platform dashboard, lobbies" width="320" />
+  <img src="docs/screenshots/stats_after_platform_players.png" alt="Platform dashboard, players" width="320" />
+  <img src="docs/screenshots/stats_after_game_bingo.png" alt="Game dashboard, bingo" width="320" />
+  <img src="docs/screenshots/stats_after_game_players.png" alt="Game dashboard, players" width="320" />
+  <img src="docs/screenshots/stats_after_moderator_user.png" alt="Moderator user page" width="320" />
+
+  </details>
 
 
 ### Setup
