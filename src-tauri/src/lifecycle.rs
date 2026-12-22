@@ -58,6 +58,14 @@ pub fn broadcast_lobby_restore(
     let _ = app.emit(WS_LOBBY_SETUP, lobby);
     crate::stream::preview::ensure_for_phase(app, state);
     if !player_done {
+        if app_state != AppState::RaceInProgress {
+            state.lock_state().last_autosplit_reported = None;
+            let app = app.clone();
+            let state = state.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::ws::handler::report_autosplit_state(&app, &state).await;
+            });
+        }
         crate::ws::handler::resume_lobby_resources(app, state, lobby);
     }
 }

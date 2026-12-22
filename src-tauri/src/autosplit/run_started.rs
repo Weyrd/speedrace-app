@@ -4,6 +4,10 @@ use crate::logging::{mlog, LogCat};
 use crate::state::{LockGlobalState, PendingRunStarted, SharedState};
 use std::time::Duration;
 
+fn server_start_ms(server_now_ms: i64, elapsed_ms: i64) -> i64 {
+    server_now_ms - elapsed_ms
+}
+
 pub fn mark_run_start(
     app: &tauri::AppHandle,
     state: &SharedState,
@@ -15,7 +19,9 @@ pub fn mark_run_start(
         if g.run_start_instant.is_some() {
             return;
         }
-        g.run_start_instant = Some(instant);
+        let elapsed_ms = (now_epoch_ms() - instant).max(0);
+        let started_at_ms = server_start_ms(g.server_now_ms(), elapsed_ms);
+        g.run_start_instant = Some(started_at_ms);
         g.start_rebuild = start_rebuild;
         let Some(lobby) = g.lobby.as_ref() else {
             return;
@@ -24,9 +30,9 @@ pub fn mark_run_start(
         g.run_active = true;
         PendingRunStarted {
             lobby_id,
-            run_start_instant: instant,
+            run_start_instant: started_at_ms,
             start_rebuild,
-            elapsed_at_capture_ms: (now_epoch_ms() - instant).max(0),
+            elapsed_at_capture_ms: elapsed_ms,
             captured_at: std::time::Instant::now(),
         }
     };
