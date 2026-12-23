@@ -228,7 +228,7 @@ Now it still can happen that i use it to help me on some debug sessions or preci
 - Help sor a similarity algorithm for Bingo Goals (see `src/services/bingo/similarity.rs`)
 
 ##### Debug sessions:
-  -  A typed helper for MongoDB (lookup) array filters when updating several bingo players in one query (PlayerSlot)
+  -  the typed helper for MongoDB (lookup) array filters when updating several bingo players in one query (PlayerSlot)
   - The import route from speedrun.com to import a game/category (Only I can call this route, its to importe merge, replace game in database. Lots of problemes linked in the point below as it is the same logic for both)
   - The batch update route for category editor (As its meddling with temporaries id, moves, renames, delete in precise order, there was a lot of edges cases or some weird behavior i coulndt understand)
 
@@ -243,21 +243,20 @@ Now it still can happen that i use it to help me on some debug sessions or preci
 
 - Translation (i18n) in French are generated (Even though im french. I am doing the english one and generate the french one, its a big json file with all the keys.)
   
-- Algorithm to sort Bingo Teams players in collums (left/right) depending of: number of players, number of teams, size of teams etc. First time I showed it: "NGL its confusing.. its working but its not clear" _a friend_. As i am thinkng of a new design for Bingo teams, there will be a rework and this will be deleted.
+- Algorithm to sort Bingo Teams players in collums (left/right) depending of: number of players, number of teams, size of teams etc. First time I showed it: "NGL its confusing.. its working but its not clear" _a friend_. As i am thinkng of a new design for Bingo teams, there will be a rework
 - Analysis lobby domain separation refactor when adding Bingo mode
 - Category picker: I made two version on the first design lobby creation page and list had two design. AI merged them.
 - SEO: Search Engine Optimization: How to make google bot crawler happy, modify some settings like not having to meta tag title, adapt cloudlfare etc. It's basically lots of keywords and meta tags.
 
 
 ##### Components generated:
-  - Admin panel user to chose the role (Generated for an evening to be able to test some features with a friend i never took time to redo it but i will as its really crumped/yerk)
   - roadmap & leaderboard placeholders
-  - egg y=-64 particule effect (As its related to MC, its not even looking ok, it was pure laziness from me and i am sorry for that, ill redo it one day)
+  - egg y=-64 particule effect (As its related to MC, its not even looking ok, it was pure laziness from me and i am sorry for that)
   - panel effects workshop (Only admin and only on DEV build) Its a helper to create and test effects like fireworks, confettis, particles etc.
 
 
 ##### Debug sessions:
-  - RaceTimeline result (scale-to-time button/limit/readable and bezier lines)
+  - ~~RaceTimeline result (scale-to-time button/limit/readable and bezier lines)~~ I redoed the component with a new design.
   - Debug category editor batch (cf API section above)
 
 ##### Helpers:
@@ -286,6 +285,21 @@ Now it still can happen that i use it to help me on some debug sessions or preci
   <img src="docs/screenshots/stats_after_game_bingo.png" alt="Game dashboard, bingo" width="320" />
   <img src="docs/screenshots/stats_after_game_players.png" alt="Game dashboard, players" width="320" />
   <img src="docs/screenshots/stats_after_moderator_user.png" alt="Moderator user page" width="320" />
+
+  </details>
+
+  - ~~Admin panel user to chose the role (Generated for an evening to be able to test some features with a friend i never took time to redo it but i will as its really crumped/yerk)~~
+  Remade :
+  <details>
+  <summary>Before</summary>
+
+  <img src="docs/screenshots/admin_user_before.png" alt="Admin user page, before" width="320" />
+
+  </details>
+  <details>
+  <summary>After</summary>
+
+  <img src="docs/screenshots/admin_user_after.png" alt="Admin user page, after" width="320" />
 
   </details>
 
