@@ -33,3 +33,11 @@ export function createClockStore(
 
   return { subscribe, getNow };
 }
+
+export const rafClock = createClockStore((tick) => {
+  let rafId = requestAnimationFrame(function loop() {
+    tick();
+    rafId = requestAnimationFrame(loop);
+  });
+  return () => cancelAnimationFrame(rafId);
+});

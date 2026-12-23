@@ -4,6 +4,9 @@ import {
   type LobbySetup,
   PlayerStatus,
   RaceType,
+  TrainingSource,
+  TrainingStatus,
+  type TrainingState,
 } from "../../types";
 import { Phase, ActionType, type AppAction } from "../types";
 
@@ -28,6 +31,17 @@ export const MOCK_LOBBY: LobbySetup = {
   game_id: "MOCK-game-id",
   category_id: "MOCK-category-id",
   race_config: null,
+};
+
+export const MOCK_TRAINING: TrainingState = {
+  session_id: "MOCK-training-id",
+  game_name: "MOCK-Game",
+  category_name: ["Any%"],
+  status: TrainingStatus.Ready,
+  source: TrainingSource.LiveSplit,
+  attempt_number: 14,
+  attempt: null,
+  pending_count: 2,
 };
 
 export const MOCK_PHASE_ACTIONS: Record<Phase, () => AppAction[]> = {
@@ -56,6 +70,12 @@ export const MOCK_PHASE_ACTIONS: Record<Phase, () => AppAction[]> = {
     { type: ActionType.LobbySetup, lobby: MOCK_LOBBY },
     { type: ActionType.StreamReady },
     { type: ActionType.LobbyStart, raceStartAt: Date.now() + 3000 },
+  ],
+
+  [Phase.Training]: () => [
+    { type: ActionType.AuthOk, user: MOCK_USER },
+    { type: ActionType.WsStatus, ws_status: WsStatus.Connected },
+    { type: ActionType.TrainingChanged, training: MOCK_TRAINING },
   ],
 
   [Phase.Finished]: () => [

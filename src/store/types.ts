@@ -32,6 +32,7 @@ import type {
   StreamEventState,
   RaceType,
   UploadStatusPayload,
+  TrainingState,
 } from "../types";
 
 export const Phase = {
@@ -41,6 +42,7 @@ export const Phase = {
   StreamSetup: "StreamSetup",
   WaitingForStart: "WaitingForStart",
   RaceInProgress: "RaceInProgress",
+  Training: "Training",
   Finished: "Finished",
   ServerUnavailable: "ServerUnavailable",
   Banned: "Banned",
@@ -52,6 +54,12 @@ export type AppState =
   | { phase: typeof Phase.Unauthenticated }
   | { phase: typeof Phase.Connecting }
   | { phase: typeof Phase.Idle; user: User; wsStatus: WsStatus }
+  | {
+      phase: typeof Phase.Training;
+      user: User;
+      wsStatus: WsStatus;
+      training: TrainingState;
+    }
   | {
       phase: typeof Phase.StreamSetup;
       user: User;
@@ -109,6 +117,7 @@ export const ActionType = {
   UploadStatus: "UPLOAD_STATUS",
   AutosplitStatus: "AUTOSPLIT_STATUS",
   SplitFired: "SPLIT_FIRED",
+  TrainingChanged: "TRAINING_CHANGED",
   ServerUnavailable: "SERVER_UNAVAILABLE",
   Banned: "BANNED",
   Outdated: "OUTDATED",
@@ -139,6 +148,10 @@ export type AppAction =
       index: number;
       segmentMs: number;
       newStartMs: number;
+    }
+  | {
+      type: typeof ActionType.TrainingChanged;
+      training: TrainingState | null;
     }
   | { type: typeof ActionType.ServerUnavailable }
   | { type: typeof ActionType.Banned }

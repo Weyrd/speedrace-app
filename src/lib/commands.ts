@@ -8,6 +8,7 @@ import type {
   StreamSettings,
   CaptureSource,
   EncoderPref,
+  TrainingState,
 } from "../types";
 
 import type { Phase } from "../store/types";
@@ -16,6 +17,7 @@ interface ClientState {
   app_state: Phase;
   lobby: LobbySetup | null;
   autosplit: AutosplitState;
+  training: TrainingState | null;
 }
 
 export async function openLogin(): Promise<void> {
@@ -135,6 +137,14 @@ export async function sendPlayerForfeited(lobbyId: string): Promise<void> {
 
 export async function acknowledgeResults(): Promise<void> {
   return invoke("acknowledge_results");
+}
+
+export async function resetTrainingAttempt(): Promise<void> {
+  return invoke("reset_training_attempt");
+}
+
+export async function endTraining(): Promise<void> {
+  return invoke("end_training");
 }
 
 export async function abandonUpload(): Promise<void> {

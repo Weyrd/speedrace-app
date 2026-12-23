@@ -5,5 +5,6 @@ const base = import.meta.env.DEV
 export const webUrls = {
   lobby: (code: string) => `${base}/${code}`,
   history: (code: string) => `${base}/history/${code}`,
+  training: (sessionId: string) => `${base}/training/${sessionId}`,
   createLobby: `${base}/live`,
 } as const;

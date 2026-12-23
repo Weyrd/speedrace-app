@@ -32,6 +32,7 @@ import {
   onSplitLoaded,
   onSplitFired,
   onUploadStatus,
+  onTrainingState,
 } from "../lib/listeners";
 
 export function AppEventBridge(): null {
@@ -127,6 +128,10 @@ export function AppEventBridge(): null {
 
       onUploadStatus((status) => {
         dispatch({ type: ActionType.UploadStatus, status });
+      }),
+
+      onTrainingState((training) => {
+        dispatch({ type: ActionType.TrainingChanged, training });
       }),
 
       onSplitFired((p) => {

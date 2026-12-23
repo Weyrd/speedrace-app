@@ -53,11 +53,14 @@ export default function Header() {
   const hasLobby = LOBBY_PHASES.has(state.phase);
   const lobbyCode = hasLobby && "lobby" in state ? state.lobby.code : null;
 
-  async function handleOpenLobby() {
-    if (!lobbyCode) return;
-    const url = webUrls.lobby(lobbyCode);
-    await openUrl(url);
-  }
+  const webLink = lobbyCode
+    ? { url: webUrls.lobby(lobbyCode), label: tApp("header.open_lobby") }
+    : state.phase === Phase.Training
+      ? {
+          url: webUrls.training(state.training.session_id),
+          label: tApp("header.open_training"),
+        }
+      : null;
 
   return (
     <div className="px-4 py-3 flex items-center justify-between">
@@ -101,13 +104,13 @@ export default function Header() {
           </Button>
         </Tooltip>
 
-        {lobbyCode && (
-          <Tooltip content={tApp("header.open_lobby")} side="bottom">
+        {webLink && (
+          <Tooltip content={webLink.label} side="bottom">
             <Button
               variant="ghost"
               size="icon"
-              onClick={handleOpenLobby}
-              aria-label={tApp("header.open_lobby")}
+              onClick={() => openUrl(webLink.url)}
+              aria-label={webLink.label}
             >
               <ExternalLink size={14} />
             </Button>

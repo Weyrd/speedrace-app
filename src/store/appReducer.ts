@@ -7,6 +7,7 @@ const PHASES_WITH_SESSION = new Set<Phase>([
   Phase.WaitingForStart,
   Phase.RaceInProgress,
   Phase.Finished,
+  Phase.Training,
 ]);
 
 export const initialState: AppState = { phase: Phase.Unauthenticated };
@@ -212,6 +213,22 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         completedSegmentTimes: times,
         currentSegmentStartMs: action.newStartMs,
       };
+    }
+
+    case ActionType.TrainingChanged: {
+      const { training } = action;
+      if (
+        state.phase !== Phase.Idle &&
+        state.phase !== Phase.Finished &&
+        state.phase !== Phase.Training
+      )
+        return state;
+      const { user, wsStatus } = state;
+      if (training) {
+        return { phase: Phase.Training, user, wsStatus, training };
+      }
+      if (state.phase !== Phase.Training) return state;
+      return { phase: Phase.Idle, user, wsStatus };
     }
 
     case ActionType.ServerUnavailable: {

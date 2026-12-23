@@ -49,6 +49,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             status: clientState.autosplit,
           });
         }
+        if (clientState.training) {
+          dispatch({
+            type: ActionType.TrainingChanged,
+            training: clientState.training,
+          });
+        }
       }
     }
 

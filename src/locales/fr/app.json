@@ -57,6 +57,21 @@
     "position_ordinal_one": "{{count}}er",
     "position_ordinal_other": "{{count}}e"
   },
+  "training": {
+    "title": "Entraînement",
+    "attempt": "Tentative {{number}}",
+    "loading": "Chargement des splits",
+    "no_source": "En attente de LiveSplit",
+    "ready": "Prêt",
+    "running": "En course",
+    "finished": "Terminé",
+    "reset": "Reset",
+    "end": "Terminer",
+    "pending_one": "{{count}} tentative en attente d'envoi",
+    "pending_other": "{{count}} tentatives en attente d'envoi",
+    "end_title": "Terminer l'entraînement ?",
+    "end_message": "La tentative en cours sera enregistrée comme interrompue."
+  },
   "bingo": {
     "won": "Victoire",
     "lost": "Défaite",
@@ -105,6 +120,7 @@
   },
   "header": {
     "open_lobby": "Ouvrir le lobby dans le navigateur",
+    "open_training": "Ouvrir l'entraînement dans le navigateur",
     "clock_synced": "Décalage avec l'horloge du serveur : {{offset}}\nCliquer pour resynchroniser",
     "clock_syncing": "Synchronisation de l'horloge...",
     "clock_unknown": "Horloge serveur non synchronisée\nCliquer pour synchroniser",

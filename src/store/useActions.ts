@@ -12,6 +12,8 @@ import {
   acknowledgeResults,
   abandonUpload,
   retryUpload,
+  resetTrainingAttempt,
+  endTraining,
 } from "../lib/commands";
 import { tryCatch } from "../lib/tryCatch";
 
@@ -26,6 +28,8 @@ export interface Actions {
   retryConnection(): Promise<void>;
   abandonUpload(): Promise<void>;
   retryUpload(): Promise<void>;
+  resetTraining(): Promise<void>;
+  endTraining(): Promise<void>;
 }
 
 export function useActions(): Actions {
@@ -91,6 +95,16 @@ export function useActions(): Actions {
       async retryUpload() {
         const { error } = await tryCatch(retryUpload());
         if (error) console.error("[upload] retry_upload error", error);
+      },
+
+      async resetTraining() {
+        const { error } = await tryCatch(resetTrainingAttempt());
+        if (error) console.error("[training] reset error", error);
+      },
+
+      async endTraining() {
+        const { error } = await tryCatch(endTraining());
+        if (error) console.error("[training] end error", error);
       },
     }),
     [dispatch],

@@ -8,6 +8,7 @@ import Idle from "./components/Idle";
 import StreamSetup from "./components/StreamSetup";
 import WaitingForStart from "./components/WaitingForStart";
 import Racing from "./components/Racing";
+import Training from "./components/Training";
 import Finished from "./components/Finished";
 import ServerUnavailable from "./components/ServerUnavailable";
 import Banned from "./components/Banned";
@@ -55,6 +56,8 @@ export default function App() {
         return <WaitingForStart />;
       case Phase.RaceInProgress:
         return <Racing />;
+      case Phase.Training:
+        return <Training />;
       case Phase.Finished:
         return <Finished />;
       case Phase.ServerUnavailable:

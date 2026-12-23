@@ -1,3 +1,5 @@
+export * from "./training";
+
 export interface User {
   username: string;
 }

@@ -13,6 +13,7 @@ export const STREAM_ENCODER = "stream:encoder";
 export const UPLOAD_STATUS = "upload:status";
 export const STREAM_PREVIEW = "stream:preview";
 export const STREAM_SOURCE = "stream:source";
+export const TRAINING_STATE = "training:state";
 export const SPLIT_LOADED = "split:loaded";
 export const SPLIT_FIRED = "split:fired";
 export const AUTOSPLIT_PROBE = "autosplit:probe";

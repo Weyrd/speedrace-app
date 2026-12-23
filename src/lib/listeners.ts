@@ -16,6 +16,7 @@ import {
   SPLIT_FIRED,
   AUTOSPLIT_PROBE,
   UPLOAD_STATUS,
+  TRAINING_STATE,
 } from "./events";
 import type {
   AuthStatePayload,
@@ -31,6 +32,7 @@ import type {
   StreamPreviewPayload,
   UploadStatusPayload,
   CaptureSource,
+  TrainingState,
 } from "../types";
 import type { Phase } from "../store/types";
 
@@ -72,6 +74,8 @@ export const onPlayerResult = (cb: (p: PlayerResult) => void) =>
   safeListen<PlayerResult>(WS_PLAYER_RESULT, cb);
 export const onTrayHint = (cb: () => void) =>
   safeListen<null>(WINDOW_TRAY_HINT, () => cb());
+export const onTrainingState = (cb: (p: TrainingState | null) => void) =>
+  safeListen<TrainingState | null>(TRAINING_STATE, cb);
 export const onSplitLoaded = (cb: () => void) =>
   safeListen<null>(SPLIT_LOADED, () => cb());
 export const onSplitFired = (cb: (p: SplitFiredPayload) => void) =>

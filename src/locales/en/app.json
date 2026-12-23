@@ -59,6 +59,21 @@
     "position_ordinal_few": "{{count}}rd",
     "position_ordinal_other": "{{count}}th"
   },
+  "training": {
+    "title": "Training",
+    "attempt": "Attempt {{number}}",
+    "loading": "Loading splits",
+    "no_source": "Waiting for LiveSplit",
+    "ready": "Ready",
+    "running": "Running",
+    "finished": "Finished",
+    "reset": "Reset",
+    "end": "End",
+    "pending_one": "{{count}} attempt waiting to be sent",
+    "pending_other": "{{count}} attempts waiting to be sent",
+    "end_title": "End training?",
+    "end_message": "The current attempt will be saved as interrupted."
+  },
   "bingo": {
     "won": "Victory",
     "lost": "Defeat",
@@ -107,6 +122,7 @@
   },
   "header": {
     "open_lobby": "Open lobby in browser",
+    "open_training": "Open training in browser",
     "clock_synced": "Server clock offset: {{offset}}\nClick to resync",
     "clock_syncing": "Syncing clock...",
     "clock_unknown": "Server clock not synced\nClick to sync",

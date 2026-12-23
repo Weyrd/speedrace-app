@@ -10,9 +10,9 @@ import {
 
 interface SplitListProps {
   currentIndex?: number;
-  completedTimes?: number[];
+  completedTimes?: (number | null)[];
   raceElapsedMs?: number;
-  currentSegmentStartMs?: number;
+  currentSegmentStartMs?: number | null;
 }
 
 export function SplitList({
@@ -48,12 +48,13 @@ export function SplitList({
     const isCompleted = isRacing && i < currentIndex!;
 
     let timeDisplay: string | null = null;
-    if (isCompleted && completedTimes?.[i] !== undefined) {
-      timeDisplay = formatTime(completedTimes[i]);
+    const completedTime = completedTimes?.[i];
+    if (isCompleted && completedTime != null) {
+      timeDisplay = formatTime(completedTime);
     } else if (
       isActive &&
       raceElapsedMs !== undefined &&
-      currentSegmentStartMs !== undefined
+      currentSegmentStartMs != null
     ) {
       timeDisplay = formatTime(
         Math.max(0, raceElapsedMs - currentSegmentStartMs),
