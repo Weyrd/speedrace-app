@@ -2,7 +2,7 @@ use std::fmt;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-use crate::api::client::ApiResponse;
+use crate::api::client::{shared_http, ApiResponse};
 use crate::auth::oauth::emit_auth_state;
 use crate::auth::token_store::{seconds_until_expiry, TokenStore, Tokens};
 use crate::config;
@@ -118,6 +118,7 @@ pub fn end_session_banned(app: &AppHandle, store: &TokenStore) {
     use tauri::Manager;
     let _ = store.clear();
     let state = app.state::<SharedState>();
+    crate::training::leave(app, &state);
     crate::stream::shutdown_spawn(app, &state);
     {
         let mut guard = state.lock_state();
@@ -133,6 +134,7 @@ fn logout_and_notify(app: &AppHandle, store: &TokenStore) {
     use tauri::Manager;
     let _ = store.clear();
     let state = app.state::<crate::state::SharedState>();
+    crate::training::leave(app, &state);
     crate::stream::shutdown_spawn(app, &state);
     emit_auth_state(app, AuthStatePayload::Unauthenticated);
 }
@@ -167,7 +169,7 @@ async fn refresh_access_token(refresh_token: &str) -> Result<Tokens, RefreshErro
         grant_type: crate::config::GRANT_TYPE_REFRESH,
     };
 
-    let client = reqwest::Client::new();
+    let client = shared_http();
     let resp = client
         .post(crate::config::api_url(config::AUTH_REFRESH_PATH))
         .json(&body)
@@ -192,10 +194,14 @@ async fn refresh_access_token(refresh_token: &str) -> Result<Tokens, RefreshErro
         expires_at_ms: i64,
     }
 
-    let parsed: ApiResponse<RefreshResponse> = resp
-        .json()
-        .await
-        .map_err(|e| RefreshError::Revoked(format!("unreadable refresh response: {e}")))?;
+    let parsed: ApiResponse<RefreshResponse> = resp.json().await.map_err(|e| {
+        let unreadable = std::error::Error::source(&e).is_some_and(|s| s.is::<serde_json::Error>());
+        if unreadable {
+            RefreshError::Revoked(format!("unreadable refresh response: {e}"))
+        } else {
+            RefreshError::Transient(format!("refresh response cut short: {e}"))
+        }
+    })?;
 
     Ok(Tokens {
         access_token: parsed.data.access_token,

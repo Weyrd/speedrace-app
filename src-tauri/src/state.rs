@@ -16,6 +16,7 @@ pub struct RetryLoops {
     pub run_started: bool,
     pub finish: bool,
     pub split: bool,
+    pub lobby_check: bool,
 }
 
 #[derive(Debug, Default)]
@@ -87,6 +88,7 @@ pub struct GlobalState {
     pub ws_loop_running: bool,
     pub ws_gen: u64,
     pub ws_shutdown: Arc<tokio::sync::Notify>,
+    pub training: crate::training::Training,
     pub split_run: Option<livesplit_core::Run>,
     pub current_split_index: u32,
     pub segment_start_ms: u64,
@@ -106,6 +108,7 @@ pub struct GlobalState {
     pub pending_finish: Option<PendingFinish>,
     pub pending_splits: Vec<PendingSplit>,
     pub retry: RetryLoops,
+    pub lobby_sync_gen: u64,
     pub wasm_last_igt: Option<i64>,
     pub pending_early_splits: Vec<BufferedEarlySplit>,
     pub stream: Option<crate::stream::StreamSession>,
@@ -143,6 +146,7 @@ impl GlobalState {
             ws_loop_running: false,
             ws_gen: 0,
             ws_shutdown: Arc::new(tokio::sync::Notify::new()),
+            training: crate::training::Training::default(),
             split_run: None,
             current_split_index: 0,
             segment_start_ms: 0,
@@ -160,6 +164,7 @@ impl GlobalState {
             pending_finish: None,
             pending_splits: Vec::new(),
             retry: RetryLoops::default(),
+            lobby_sync_gen: 0,
             wasm_last_igt: None,
             pending_early_splits: Vec::new(),
             stream: None,

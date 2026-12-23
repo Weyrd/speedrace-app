@@ -49,9 +49,11 @@ pub fn handle_message(raw: &str, app: &AppHandle, state: &SharedState) {
                 payload.lobby_id,
                 payload.game_name
             );
+            crate::training::leave(app, state);
             let stale_stream = state.lock_state().stream.is_some();
             {
                 let mut guard = state.lock_state();
+                guard.lobby_sync_gen = guard.lobby_sync_gen.wrapping_add(1);
                 guard.autosplitter_cancel.store(false, Ordering::SeqCst);
                 guard.app_state = AppState::StreamSetup;
                 guard.lobby = Some(payload.clone());
@@ -129,7 +131,9 @@ pub fn handle_message(raw: &str, app: &AppHandle, state: &SharedState) {
                 payload.lobby_id,
                 payload.reason
             );
-            close_lobby(app, state, payload);
+            if !crate::training::is_active(state) {
+                close_lobby(app, state, payload);
+            }
         }
 
         ServerMessage::PlayerResult(payload) => {
@@ -187,6 +191,12 @@ pub fn handle_message(raw: &str, app: &AppHandle, state: &SharedState) {
             );
         }
 
+        ServerMessage::TrainingSetup(payload) => crate::training::enter(app, state, *payload),
+
+        ServerMessage::TrainingClosed(payload) => {
+            crate::training::on_closed(app, state, &payload.session_id);
+        }
+
         ServerMessage::Ping | ServerMessage::Unknown => {}
     }
 }
@@ -194,6 +204,7 @@ pub fn handle_message(raw: &str, app: &AppHandle, state: &SharedState) {
 pub(crate) fn close_lobby(app: &AppHandle, state: &SharedState, payload: LobbyClosedMsg) {
     {
         let mut guard = state.lock_state();
+        guard.lobby_sync_gen = guard.lobby_sync_gen.wrapping_add(1);
         guard.autosplitter_cancel.store(true, Ordering::SeqCst);
         guard.autosplitter_wasm = None;
         guard.autosplitter_runtime = None;
@@ -331,11 +342,15 @@ async fn start_autosplitter(app: AppHandle, state: SharedState) {
     spawn_livesplit_supervisor(&app, &state);
 }
 
-pub(crate) fn in_lobby(state: &SharedState) -> bool {
+pub(crate) fn is_lobby_phase(phase: &AppState) -> bool {
     matches!(
-        state.lock_state().app_state,
+        phase,
         AppState::StreamSetup | AppState::WaitingForStart | AppState::RaceInProgress
     )
+}
+
+pub(crate) fn in_lobby(state: &SharedState) -> bool {
+    is_lobby_phase(&state.lock_state().app_state)
 }
 
 fn race_clock_started(state: &SharedState) -> bool {

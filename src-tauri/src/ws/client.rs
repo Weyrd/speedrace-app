@@ -3,6 +3,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpStream;
+use tokio::time::{timeout, Instant};
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 use crate::auth::oauth::emit_auth_state;
@@ -176,14 +177,31 @@ async fn attempt_connection(app: &AppHandle, state: &SharedState, token: &str) -
     emit_ws_status(app, state, WsStatus::Connecting);
     mlog!(LogCat::Ws, "[ws] connecting to {}", url);
 
-    let mut ws_stream = match connect_async(&url).await {
-        Ok((stream, _)) => stream,
-        Err(e) => {
+    let connect_limit = Duration::from_secs(config::WS_CONNECT_TIMEOUT_SECS);
+    let mut ws_stream = match timeout(connect_limit, connect_async(&url)).await {
+        Ok(Ok((stream, _))) => stream,
+        Ok(Err(e)) => {
             mlog!(LogCat::Ws, "[ws] connect failed: {e}");
+            return AttemptResult::Transient;
+        }
+        Err(_) => {
+            mlog!(LogCat::Ws, "[ws] connect timed out");
             return AttemptResult::Transient;
         }
     };
 
+    let auth_limit = Duration::from_secs(config::WS_AUTH_TIMEOUT_SECS);
+    match timeout(auth_limit, authenticate(&mut ws_stream, token)).await {
+        Ok(Ok(())) => AttemptResult::Connected(Box::new(ws_stream)),
+        Ok(Err(refusal)) => refusal,
+        Err(_) => {
+            mlog!(LogCat::Ws, "[ws] no auth_ok in time");
+            AttemptResult::Transient
+        }
+    }
+}
+
+async fn authenticate(ws_stream: &mut WsStream, token: &str) -> Result<(), AttemptResult> {
     let auth_msg = ClientHello::auth(token).to_json();
     if ws_stream
         .send(Message::Text(auth_msg.into()))
@@ -191,7 +209,7 @@ async fn attempt_connection(app: &AppHandle, state: &SharedState, token: &str) -
         .is_err()
     {
         mlog!(LogCat::Ws, "[ws] failed to send auth message");
-        return AttemptResult::Transient;
+        return Err(AttemptResult::Transient);
     }
 
     loop {
@@ -204,19 +222,19 @@ async fn attempt_connection(app: &AppHandle, state: &SharedState, token: &str) -
                         ok.protocol_version
                     );
                 }
-                return AttemptResult::Connected(Box::new(ws_stream));
+                return Ok(());
             }
             Some(Ok(Message::Close(frame))) => {
                 let code = frame.map(|f| u16::from(f.code)).unwrap_or(0);
-                return match code {
+                return Err(match code {
                     CLOSE_AUTH_INVALID => AttemptResult::Invalid,
                     CLOSE_BANNED => AttemptResult::Banned,
                     CLOSE_CLIENT_OUTDATED => AttemptResult::Outdated,
                     _ => AttemptResult::Transient,
-                };
+                });
             }
             Some(Ok(_)) => continue,
-            Some(Err(_)) | None => return AttemptResult::Transient,
+            Some(Err(_)) | None => return Err(AttemptResult::Transient),
         }
     }
 }
@@ -238,12 +256,21 @@ async fn announce_connection(app: &AppHandle, state: &SharedState) {
     mlog!(LogCat::Ws, "[ws] connected successfully");
 
     crate::lifecycle::sync_current_lobby(app, state).await;
+    crate::training::on_connected(app, state).await;
 }
 
 async fn read_loop(app: &AppHandle, state: &SharedState, mut ws_stream: WsStream) -> bool {
-    let shutdown = state.lock_state().ws_shutdown.clone();
+    let (shutdown, training_changed) = {
+        let guard = state.lock_state();
+        (guard.ws_shutdown.clone(), guard.training.changed.clone())
+    };
     let notified = shutdown.notified();
     tokio::pin!(notified);
+
+    let silence_limit = Duration::from_secs(config::WS_SILENCE_TIMEOUT_SECS);
+    let write_limit = Duration::from_secs(config::WS_WRITE_TIMEOUT_SECS);
+    let silence = tokio::time::sleep(silence_limit);
+    tokio::pin!(silence);
 
     loop {
         tokio::select! {
@@ -251,7 +278,22 @@ async fn read_loop(app: &AppHandle, state: &SharedState, mut ws_stream: WsStream
                 mlog!(LogCat::Ws, "[ws] shutdown requested (logout)");
                 return true;
             }
+            () = &mut silence => {
+                mlog!(LogCat::Ws, "[ws] server silent for {silence_limit:?}, reconnecting");
+                return false;
+            }
+            () = training_changed.notified() => {
+                let Some(frame) = crate::training::frame(state) else {
+                    continue;
+                };
+                let sent = timeout(write_limit, ws_stream.send(Message::Text(frame.into()))).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    mlog!(LogCat::Ws, "[ws] send failed, reconnecting");
+                    return false;
+                }
+            }
             msg = ws_stream.next() => {
+                silence.as_mut().reset(Instant::now() + silence_limit);
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         mlog!(LogCat::Ws, "[ws] received message: {}", text);
@@ -292,11 +334,17 @@ async fn register_transient(
 ) -> bool {
     *failures += 1;
     emit_ws_status(app, state, WsStatus::Disconnected);
-    if *failures >= config::WS_MAX_RETRIES {
-        if *failures == config::WS_MAX_RETRIES {
+    if *failures >= config::WS_MAX_RETRIES && !crate::training::is_active(state) {
+        let (in_lobby, already_shown) = {
+            let guard = state.lock_state();
+            (
+                guard.lobby.is_some(),
+                guard.app_state == AppState::ServerUnavailable,
+            )
+        };
+        if *failures == config::WS_MAX_RETRIES || (!in_lobby && !already_shown) {
             emit_app_state(app, state, AppState::ServerUnavailable);
         }
-        let in_lobby = state.lock_state().lobby.is_some();
         if !in_lobby {
             return true;
         }
@@ -343,6 +391,7 @@ async fn refresh_or_logout(app: &AppHandle, state: &SharedState) -> RefreshOutco
 
 fn logout(app: &AppHandle, state: &SharedState, store: &TokenStore) {
     let _ = store.clear();
+    crate::training::leave(app, state);
     crate::stream::shutdown_spawn(app, state);
     {
         let mut guard = state.lock_state();
@@ -356,6 +405,9 @@ fn logout(app: &AppHandle, state: &SharedState, store: &TokenStore) {
 }
 
 fn emit_app_state(app: &AppHandle, state: &SharedState, app_state: AppState) {
+    if matches!(app_state, AppState::Banned | AppState::Outdated) {
+        crate::training::leave(app, state);
+    }
     {
         let mut guard = state.lock_state();
         guard.app_state = app_state.clone();

@@ -11,6 +11,7 @@ mod models;
 mod settings;
 mod state;
 mod stream;
+mod training;
 mod upload;
 mod ws;
 
@@ -55,6 +56,11 @@ fn hide_to_tray(window: tauri::Window) {
 
 fn fire_finish_hotkey(app: &tauri::AppHandle) {
     let state = app.state::<SharedState>().inner().clone();
+
+    if training::is_active(&state) {
+        training::reset_by_player(app, &state);
+        return;
+    }
 
     let (lobby_id, finishing_time_ms) = {
         let guard = state.lock_state();
@@ -168,6 +174,8 @@ pub fn run() {
             commands::unregister_finish_hotkey,
             commands::sync_clock,
             commands::get_split_segments,
+            commands::reset_training_attempt,
+            commands::end_training,
             commands::get_autosplit_state,
             commands::collect_debug_report,
             hide_to_tray,

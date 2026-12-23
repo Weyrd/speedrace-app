@@ -32,7 +32,7 @@ fn now_ms() -> i64 {
 }
 
 async fn measure_offset() -> Result<i64, String> {
-    let http = reqwest::Client::new();
+    let http = crate::api::client::shared_http();
     let url = config::api_url("/api/v1/time");
 
     let mut best: Option<(i64, i64)> = None;

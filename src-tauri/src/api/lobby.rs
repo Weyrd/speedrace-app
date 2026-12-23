@@ -58,11 +58,20 @@ pub struct LobbyCurrentResponse {
     pub race_config: Option<RaceConfig>,
 }
 
-pub async fn fetch_current_lobby(app: &AppHandle) -> Option<LobbySetup> {
+pub enum CurrentLobby {
+    Active(Box<LobbySetup>),
+    None,
+    Unavailable,
+}
+
+pub async fn fetch_current_lobby(app: &AppHandle) -> CurrentLobby {
     let l: LobbyCurrentResponse =
-        authed_get_json::<Option<LobbyCurrentResponse>>(app, config::LOBBY_CURRENT_PATH, "api")
-            .await??;
-    Some(LobbySetup {
+        match authed_get_json(app, config::LOBBY_CURRENT_PATH, "api").await {
+            Some(Some(current)) => current,
+            Some(None) => return CurrentLobby::None,
+            None => return CurrentLobby::Unavailable,
+        };
+    CurrentLobby::Active(Box::new(LobbySetup {
         lobby_id: l.lobby_id,
         code: l.code,
         lobby_status: l.lobby_status,
@@ -81,7 +90,7 @@ pub async fn fetch_current_lobby(app: &AppHandle) -> Option<LobbySetup> {
         game_id: l.game_id,
         category_id: l.category_id,
         race_config: l.race_config,
-    })
+    }))
 }
 
 pub async fn post_stream_ready(app: &AppHandle, lobby_id: &str) -> Result<(), String> {

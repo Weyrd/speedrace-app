@@ -5130,6 +5130,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
+ "uuid",
  "windows 0.62.2",
  "windows-capture",
 ]

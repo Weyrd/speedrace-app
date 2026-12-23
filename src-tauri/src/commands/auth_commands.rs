@@ -42,6 +42,7 @@ pub async fn logout(app: AppHandle, state: State<'_, SharedState>) -> Result<(),
         .load()
         .map(|a| a.tokens.refresh_token);
     TokenStore::new(app.clone()).clear()?;
+    crate::training::leave(&app, state.inner());
 
     crate::stream::shutdown(&app, state.inner(), true).await;
 
@@ -66,7 +67,7 @@ pub async fn logout(app: AppHandle, state: State<'_, SharedState>) -> Result<(),
             refresh_token: String,
         }
 
-        let _ = reqwest::Client::new()
+        let _ = crate::api::client::shared_http()
             .post(config::api_url(config::AUTH_LOGOUT_PATH))
             .json(&LogoutRequest { refresh_token: rt })
             .send()

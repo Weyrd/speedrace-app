@@ -1,6 +1,7 @@
 use crate::settings;
+use crate::state::SharedState;
 use std::str::FromStr;
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 #[tauri::command]
@@ -25,7 +26,15 @@ pub fn unregister_finish_hotkey(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_finish_hotkey(app: AppHandle, accelerator: String) -> Result<(), String> {
+pub fn set_finish_hotkey(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    accelerator: String,
+) -> Result<(), String> {
     Shortcut::from_str(&accelerator).map_err(|e| format!("invalid shortcut: {e}"))?;
-    settings::save_finish_hotkey(&app, &accelerator)
+    settings::save_finish_hotkey(&app, &accelerator)?;
+    if crate::training::is_active(&state) {
+        register_finish_hotkey(app)?;
+    }
+    Ok(())
 }

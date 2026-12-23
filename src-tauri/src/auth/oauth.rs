@@ -1,4 +1,4 @@
-use crate::api::client::ApiResponse;
+use crate::api::client::{shared_http, ApiResponse};
 use crate::auth::token_store::{StoredAuth, TokenStore, Tokens, UserData};
 use crate::config;
 use crate::events::AUTH_STATE;
@@ -194,7 +194,7 @@ fn generate_pkce() -> PkceChallenge {
 }
 
 async fn exchange_code(auth_code: String, code_verifier: String) -> Result<StoredAuth, String> {
-    let client = reqwest::Client::new();
+    let client = shared_http();
     let resp = client
         .post(config::api_url(config::AUTH_TOKEN_PATH))
         .json(&TokenExchangeRequest {

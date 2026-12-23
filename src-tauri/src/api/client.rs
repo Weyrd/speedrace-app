@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::token_store::TokenStore;
 use crate::config;
 use crate::logging::{mlog, LogCat};
+use std::time::Duration;
 use tauri::AppHandle;
 
 #[derive(Debug, Deserialize)]
@@ -222,8 +223,15 @@ async fn parse_outcome<R: DeserializeOwned>(
 
 static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 
-fn shared_http() -> reqwest::Client {
-    HTTP.get_or_init(reqwest::Client::new).clone()
+pub fn shared_http() -> reqwest::Client {
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(config::HTTP_CONNECT_TIMEOUT_SECS))
+            .timeout(Duration::from_secs(config::HTTP_TIMEOUT_SECS))
+            .build()
+            .unwrap_or_default()
+    })
+    .clone()
 }
 
 pub struct ApiClient {

@@ -1,7 +1,8 @@
 use crate::models::LobbySetup;
+use crate::training::messages::{TrainingClosedMsg, TrainingSetup};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "event", content = "payload", rename_all = "snake_case")]
@@ -16,6 +17,8 @@ pub enum ServerMessage {
     UploadReady(UploadReadyMsg),
     UploadUnavailable(UploadUnavailableMsg),
     AuthOk(AuthOkMsg),
+    TrainingSetup(Box<TrainingSetup>),
+    TrainingClosed(TrainingClosedMsg),
     Ping,
     #[serde(other)]
     Unknown,

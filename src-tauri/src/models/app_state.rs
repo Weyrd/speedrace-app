@@ -9,6 +9,7 @@ pub enum AppState {
     StreamSetup,
     WaitingForStart,
     RaceInProgress,
+    Training,
     Finished,
     ServerUnavailable,
     Banned,

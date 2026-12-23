@@ -10,8 +10,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::time::{sleep, timeout, Duration};
 
 const LIVESPLIT_ADDR: &str = "127.0.0.1:16834";
-const POLL_MS: u64 = 100;
-const READ_TIMEOUT_MS: u64 = 3000;
+pub const POLL_MS: u64 = 100;
+pub const READ_TIMEOUT_MS: u64 = 3000;
 const CONNECT_TIMEOUT_MS: u64 = 500;
 const PROBE_TIMEOUT_MS: u64 = 1000;
 

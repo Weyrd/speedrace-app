@@ -12,6 +12,7 @@ pub const UPLOAD_STATUS: &str = "upload:status";
 pub const STREAM_PREVIEW: &str = "stream:preview";
 #[cfg(windows)]
 pub const STREAM_SOURCE: &str = "stream:source";
+pub const TRAINING_STATE: &str = "training:state";
 pub const SPLIT_LOADED: &str = "split:loaded";
 pub const SPLIT_FIRED: &str = "split:fired";
 pub const AUTOSPLIT_PROBE: &str = "autosplit:probe";

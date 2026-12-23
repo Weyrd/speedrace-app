@@ -2,7 +2,7 @@ use crate::autosplit::timer::SpeedraceTimer;
 use crate::logging::{mlog, LogCat};
 use crate::state::{LockGlobalState, SharedState};
 use livesplit_auto_splitting::{
-    settings, AutoSplitter, CompiledAutoSplitter, Config, Process, Runtime,
+    settings, AutoSplitter, CompiledAutoSplitter, Config, Process, Runtime, Timer,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -11,7 +11,7 @@ use std::sync::{
 use tauri::AppHandle;
 use tokio::time::{sleep, Duration};
 
-const REINSTANTIATE_DELAY_MS: u64 = 1000;
+pub(crate) const REINSTANTIATE_DELAY_MS: u64 = 1000;
 
 pub async fn fetch(app: &AppHandle, state: &SharedState, game_id: &str, updated_at: Option<i64>) {
     let bytes = crate::api::autosplitter::fetch_game_autosplitter(app, game_id, updated_at).await;
@@ -39,22 +39,8 @@ pub async fn start(app: AppHandle, state: SharedState, cancel: Arc<AtomicBool>) 
         return false;
     };
 
-    let mut cfg = Config::default();
-    cfg.optimize = true;
-
-    let runtime = match Runtime::new(cfg) {
-        Ok(r) => r,
-        Err(e) => {
-            mlog!(LogCat::Wasm, "[wasm] Runtime::new error: {e}");
-            return false;
-        }
-    };
-    let compiled = match runtime.compile(&wasm) {
-        Ok(c) => c,
-        Err(e) => {
-            mlog!(LogCat::Wasm, "[wasm] compile error: {e}");
-            return false;
-        }
+    let Some(compiled) = compile(&wasm) else {
+        return false;
     };
 
     let Some(splitter) = instantiate(&compiled, &app, &state) else {
@@ -68,9 +54,25 @@ pub async fn start(app: AppHandle, state: SharedState, cancel: Arc<AtomicBool>) 
     true
 }
 
+pub(crate) fn compile(wasm: &[u8]) -> Option<CompiledAutoSplitter> {
+    let mut cfg = Config::default();
+    cfg.optimize = true;
+
+    let runtime = Runtime::new(cfg)
+        .map_err(|e| mlog!(LogCat::Wasm, "[wasm] Runtime::new error: {e}"))
+        .ok()?;
+    runtime
+        .compile(wasm)
+        .map_err(|e| mlog!(LogCat::Wasm, "[wasm] compile error: {e}"))
+        .ok()
+}
+
 fn build_settings_map(state: &SharedState) -> Option<settings::Map> {
     let guard = state.lock_state();
-    let xml = guard.split_run.as_ref()?.auto_splitter_settings();
+    settings_map(guard.split_run.as_ref()?.auto_splitter_settings())
+}
+
+pub(crate) fn settings_map(xml: &str) -> Option<settings::Map> {
     if xml.is_empty() {
         return None;
     }
@@ -104,7 +106,7 @@ fn instantiate(
     }
 }
 
-enum Tick {
+pub(crate) enum Tick {
     Trapped,
     Ran { attached: bool, pid: Option<u32> },
     Busy,
@@ -114,6 +116,23 @@ enum Tick {
 #[inline]
 fn attached_pid(p: &Process) -> u32 {
     p.pid() as u32
+}
+
+pub(crate) fn tick<T: Timer>(splitter: &AutoSplitter<T>) -> Tick {
+    match splitter.try_lock() {
+        Some(mut exec) => {
+            if exec.update().is_err() {
+                Tick::Trapped
+            } else {
+                let pid = exec.attached_processes().next().map(attached_pid);
+                Tick::Ran {
+                    attached: pid.is_some(),
+                    pid,
+                }
+            }
+        }
+        None => Tick::Busy,
+    }
 }
 
 fn maybe_switch_source(app: &AppHandle, state: &SharedState, pid: Option<u32>) {
@@ -163,22 +182,7 @@ async fn supervise(
 
         let tick_rate = splitter.tick_rate();
 
-        let tick = match splitter.try_lock() {
-            Some(mut exec) => {
-                if exec.update().is_err() {
-                    Tick::Trapped
-                } else {
-                    let pid = exec.attached_processes().next().map(attached_pid);
-                    Tick::Ran {
-                        attached: pid.is_some(),
-                        pid,
-                    }
-                }
-            }
-            None => Tick::Busy,
-        };
-
-        match tick {
+        match tick(&splitter) {
             Tick::Ran { attached, pid } => {
                 if last_attached != Some(attached) {
                     last_attached = Some(attached);

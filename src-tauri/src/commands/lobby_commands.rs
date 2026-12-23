@@ -41,6 +41,7 @@ pub fn get_lobby_state(state: State<SharedState>) -> Result<ClientState, String>
             splits_match: guard.autosplit.livesplit_splits_match,
             run_in_progress: guard.run_active,
         },
+        training: crate::training::view(&guard),
     })
 }
 
@@ -56,9 +57,7 @@ pub fn start_durable_finish(
             lobby_id,
             finishing_time_ms,
             run_started_at_ms: guard.run_start_instant,
-            start_rebuild: guard
-                .run_start_instant
-                .map(|_| guard.start_rebuild),
+            start_rebuild: guard.run_start_instant.map(|_| guard.start_rebuild),
         });
         if guard.retry.finish {
             return;

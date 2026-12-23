@@ -86,4 +86,5 @@ pub struct ClientState {
     pub app_state: AppState,
     pub lobby: Option<LobbySetup>,
     pub autosplit: AutosplitState,
+    pub training: Option<crate::training::messages::TrainingView>,
 }

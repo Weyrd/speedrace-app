@@ -79,6 +79,12 @@ pub fn lobby_counter_path(lobby_id: &str) -> String {
 pub const WS_RECONNECT_BASE_SECS: u64 = 1;
 pub const WS_RECONNECT_MAX_SECS: u64 = 30;
 pub const WS_MAX_RETRIES: u32 = 3;
+pub const WS_CONNECT_TIMEOUT_SECS: u64 = 10;
+pub const WS_AUTH_TIMEOUT_SECS: u64 = 10;
+pub const WS_WRITE_TIMEOUT_SECS: u64 = 10;
+pub const WS_SILENCE_TIMEOUT_SECS: u64 = 75;
+pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 10;
+pub const HTTP_TIMEOUT_SECS: u64 = 30;
 
 pub const GRANT_TYPE_AUTH_CODE: &str = "authorization_code";
 pub const GRANT_TYPE_REFRESH: &str = "refresh_token";
@@ -99,4 +105,14 @@ pub fn ws_url() -> String {
 
 pub fn api_url(path: &str) -> String {
     format!("{BACKEND_URL}{path}")
+}
+
+pub const TRAINING_CURRENT_PATH: &str = "/api/v1/training/sessions/current";
+
+pub fn training_end_path(session_id: &str) -> String {
+    format!("/api/v1/training/sessions/{session_id}/end")
+}
+
+pub fn training_attempts_path(session_id: &str) -> String {
+    format!("/api/v1/training/sessions/{session_id}/attempts")
 }
