@@ -1,0 +1,50 @@
+The Windows installer of Speedrace contains the programs below. They are separate
+programs, started by Speedrace and not linked to it. Each one keeps its own licence.
+The full texts are in GPLv2.txt and GPLv3.txt, next to this file.
+
+
+FFmpeg (ffmpeg.exe)
+  Version    N-125858-g86940d45af, built on 2026-07-30
+  Commit     86940d45aff7d59810794df3ab2b39b7b83b478c
+  Licence    GNU General Public License, version 2 or later
+  Sources    https://git.ffmpeg.org/ffmpeg.git
+             https://github.com/FFmpeg/FFmpeg/tree/86940d45aff7d59810794df3ab2b39b7b83b478c
+  Build      src-tauri/scripts/build-ffmpeg.ps1 and src-tauri/scripts/media-autobuild_suite.ini
+             in https://github.com/Weyrd/speedrace-app
+
+ffmpeg.exe contains these libraries:
+
+x264
+  Version    built on 2026-07-30, the commit was not recorded
+  Licence    GNU General Public License, version 2 or later
+  Sources    https://code.videolan.org/videolan/x264
+
+GnuTLS
+  Version    3.8.13
+  Licence    GNU Lesser General Public License, version 2.1 or later
+  Sources    https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/
+
+Nettle and GMP, used by GnuTLS
+  Licence    GNU Lesser General Public License, version 3 or later,
+             or GNU General Public License, version 2 or later
+  Sources    https://git.lysator.liu.se/nettle/nettle
+             https://gmplib.org
+
+Opus
+  Version    commit 3da9f7a
+  Licence    BSD, 3 clauses
+  Sources    https://gitlab.xiph.org/xiph/opus
+
+FreeType
+  Licence    FreeType License or GNU General Public License, version 2
+  Sources    https://gitlab.freedesktop.org/freetype/freetype
+
+HarfBuzz
+  Licence    MIT
+  Sources    https://github.com/harfbuzz/harfbuzz
+
+
+OBS Studio (the six files of the gamecapture folder)
+  Version    32.1.2, files not modified
+  Licence    GNU General Public License, version 2 or later
+  Sources    https://github.com/obsproject/obs-studio/tree/32.1.2

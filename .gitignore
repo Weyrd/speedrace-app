@@ -17,7 +17,6 @@ dist-ssr
 !.env.example
 
 src-tauri/binaries/
-target-gate/
 
 .vscode/*
 !.vscode/extensions.json

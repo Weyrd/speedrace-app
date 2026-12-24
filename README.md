@@ -48,8 +48,8 @@ The app **auto-updates** itself once installed, so you only need to download it 
 
 ### Prerequisites
 
-- **[Node.js](https://nodejs.org/)** (18+) and a package manager (`pnpm`)
-- **[Rust](https://rustup.rs/)** (stable toolchain)
+- **[Node.js](https://nodejs.org/)** (26) and [pnpm](https://pnpm.io/) (the exact version is in `package.json`)
+- **[Rust](https://rustup.rs/)** (the exact version is in `rust-toolchain.toml`, rustup installs it by itself)
 - The Tauri 2 platform dependencies for your OS see the
   [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/).
 
@@ -67,7 +67,9 @@ Other useful scripts:
 
 ```bash
 pnpm dev      # frontend only
-pnpm build 
+pnpm build
+pnpm lint
+pnpm format:check
 ```
 
 ### Build a production bundle
@@ -89,7 +91,7 @@ open src-tauri/target/debug/bundle/macos/Speedrace.app
 
 ## How it works
 
-The app is a small state machine.
+The Rust side holds the state and sends the whole view to React, which only shows it.
 
 ### 1. Log in
 
@@ -127,13 +129,13 @@ When you finish, the app shows your **position** and **final time**.
 
 ## Tech stack
 
-| Layer       | Stack                                                              |
-| ----------- | ------------------------------------------------------------------ |
-| Shell       | **Tauri 2** (single 400×500 window)                                |
-| Frontend    | **React 18** + Vite + Tailwind v4 `useReducer` phase state machine |
-| Native side | **Rust** (`src-tauri/`) OAuth, persistent WebSocket, HTTP, state   |
-| Streaming   | WebRTC **WHIP**                                                    |
-| Auto-update | `tauri-plugin-updater` (GitHub Releases)                           |
+| Layer       | Stack                                                                        |
+| ----------- | ---------------------------------------------------------------------------- |
+| Shell       | **Tauri 2** (single 400×600 window)                                          |
+| Frontend    | **React 18** + Vite + Tailwind v4, shows the view sent by Rust               |
+| Native side | **Rust** (`src-tauri/`) state, login, WebSocket, HTTP, splits, video, replay |
+| Streaming   | WebRTC **WHIP**                                                              |
+| Auto-update | `tauri-plugin-updater` (GitHub Releases)                                     |
 
 ---
 
@@ -143,7 +145,7 @@ When you finish, the app shows your **position** and **final time**.
 Releases are driven entirely by git tags **never edit the version files by hand.**
 Pushing a version tag triggers CI, which extracts the version from the tag, updates
 `tauri.conf.json` / `package.json` / `Cargo.toml`, builds for Windows + Linux + macOS
-(Intel + ARM) in parallel, and creates a **draft GitHub Release** to validate manually.
+(Intel + ARM) in parallel, and publishes a **GitHub Release**.
 
 ```bash
 git tag v0.3.8
@@ -153,10 +155,9 @@ git push origin v0.3.8
 | Tag                 | Résultat       |
 | ------------------- | -------------- |
 | `v0.3.8`            | release stable |
-| `v0.3.8-beta.1`     | pre-release    |
 | `git push` sans tag | rien           |
 
-### git-cliff (pas encore implémenté (mainteant ca l'est))
+### git-cliff
 
 Generate automatically git diff
 [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`...).

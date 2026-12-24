@@ -4,7 +4,8 @@
     "externalBin": ["binaries/ffmpeg"],
     "resources": {
       "binaries/gamecapture/*": "gamecapture/",
-      "resources/fonts/*": "fonts/"
+      "resources/fonts/*": "fonts/",
+      "resources/licenses/*": "licenses/"
     }
   }
 }

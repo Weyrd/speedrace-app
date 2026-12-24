@@ -7,8 +7,15 @@ concurrency:
   group: dev-build
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  gate:
+    uses: ./.github/workflows/gate.yml
+
   prepare-release:
+    needs: gate
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -83,17 +90,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: latest
 
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: 26
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - run: rustup toolchain install
+
+      - if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -129,7 +135,6 @@ jobs:
           BACKEND_URL: ${{ secrets.BACKEND_URL_DEV }}
           DEEP_LINK_SCHEME: "speedrace-dev"
           WEB_BASE_URL: ${{ secrets.WEB_BASE_URL_DEV }}
-          WS_DEBUG: "true"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
