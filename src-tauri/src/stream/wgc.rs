@@ -1,277 +1,240 @@
-use super::WgcHandle;
-#[cfg(windows)]
-use super::{WgcCapture, WgcError, WgcFlags};
-#[cfg(windows)]
-use crate::logging::{mlog, LogCat};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-#[cfg(windows)]
-const FRAME_STALE: std::time::Duration = std::time::Duration::from_secs(2);
-#[cfg(windows)]
-const SESSION_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3);
+use tauri::async_runtime::JoinHandle;
+use tokio::sync::oneshot;
+use tokio::task::spawn_blocking;
+use tokio::time::sleep;
+use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
+use windows_capture::frame::Frame;
+use windows_capture::graphics_capture_api::{GraphicsCaptureApi, InternalCaptureControl};
+use windows_capture::monitor::Monitor;
+use windows_capture::settings::{
+    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
+    MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
+};
+use windows_capture::window::Window;
 
-impl WgcHandle {
-    pub async fn shutdown(self) {
-        #[cfg(windows)]
-        {
-            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            if let Some(w) = self.writer {
-                w.abort();
-                let _ = w.await;
-            }
-            if let Some(s) = self.session {
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), s).await;
-            }
-            mlog!(LogCat::Stream, "[wgc] capture stopped");
+use super::capture_pipe::Image;
+use crate::logging::{info, warn};
+
+const CHECK_EVERY: Duration = Duration::from_millis(250);
+const FROZEN_AFTER: Duration = Duration::from_secs(2);
+const YOUNGEST_RESTART: Duration = Duration::from_secs(3);
+const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+type Control = CaptureControl<Copier, Failure>;
+
+#[derive(Clone, Copy)]
+pub enum Target {
+    Window { hwnd: u64 },
+    Monitor { hmonitor: isize },
+}
+
+pub struct WgcSession {
+    pub image: Image,
+    stop: Arc<AtomicBool>,
+    session: Option<JoinHandle<()>>,
+}
+
+impl WgcSession {
+    pub async fn open(target: Target, size: (u32, u32), fps: u32) -> Result<Self, String> {
+        let image = Image::new(size);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (send, opened) = oneshot::channel();
+        let session = run(target, image.clone(), fps, send, Arc::clone(&stop));
+        let session = Self {
+            image,
+            stop,
+            session: Some(tauri::async_runtime::spawn(session)),
+        };
+        opened.await.map_err(|_| "capture task ended")??;
+        info!("[wgc] capturing {}x{} @ {fps}fps", size.0, size.1);
+        Ok(session)
+    }
+
+    pub async fn close(mut self) {
+        self.stop.store(true, SeqCst);
+        if let Some(session) = self.session.take() {
+            let _ = session.await;
         }
+        info!("[wgc] capture stopped");
     }
 }
 
-#[cfg(windows)]
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+impl Drop for WgcSession {
+    fn drop(&mut self) {
+        self.stop.store(true, SeqCst);
+    }
 }
 
-#[cfg(windows)]
-impl windows_capture::capture::GraphicsCaptureApiHandler for WgcCapture {
-    type Flags = WgcFlags;
-    type Error = WgcError;
+struct Running {
+    control: Control,
+    closed: Arc<AtomicBool>,
+}
 
-    fn new(ctx: windows_capture::capture::Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let f = ctx.flags;
+struct Copier {
+    image: Image,
+    closed: Arc<AtomicBool>,
+    last_size: (u32, u32),
+}
+
+impl GraphicsCaptureApiHandler for Copier {
+    type Flags = (Image, Arc<AtomicBool>);
+    type Error = Failure;
+
+    fn new(context: Context<Self::Flags>) -> Result<Self, Failure> {
+        let (image, closed) = context.flags;
         Ok(Self {
-            target_w: f.target_w,
-            target_h: f.target_h,
-            latest: f.latest,
-            closed: f.closed,
-            primed: f.primed,
-            last_frame_ms: f.last_frame_ms,
-            last_dims: (0, 0),
+            image,
+            closed,
+            last_size: (0, 0),
         })
     }
 
     fn on_frame_arrived(
         &mut self,
-        frame: &mut windows_capture::frame::Frame,
-        _capture_control: windows_capture::graphics_capture_api::InternalCaptureControl,
-    ) -> Result<(), Self::Error> {
-        self.last_frame_ms
-            .store(now_ms(), std::sync::atomic::Ordering::SeqCst);
-        let mut buf = frame.buffer()?;
-        let (fw, fh, pitch) = (buf.width(), buf.height(), buf.row_pitch());
-        let src = buf.as_raw_buffer();
-
-        let Ok(mut latest) = self.latest.lock() else {
-            return Ok(());
-        };
-        if self.last_dims != (fw, fh) {
-            latest.fill(0);
-            self.last_dims = (fw, fh);
+        frame: &mut Frame,
+        _: InternalCaptureControl,
+    ) -> Result<(), Failure> {
+        let mut buffer = frame.buffer()?;
+        let from = (buffer.width(), buffer.height());
+        let from_row = buffer.row_pitch() as usize;
+        let to = (self.image.width, self.image.height);
+        let read = buffer.as_raw_buffer();
+        let mut pixels = self.image.lock();
+        if self.last_size != from {
+            pixels.bytes.fill(0);
+            self.last_size = from;
         }
-
-        let copy_w = fw.min(self.target_w) as usize;
-        let copy_h = fh.min(self.target_h) as usize;
-        let src_x = (fw as usize).saturating_sub(copy_w) / 2;
-        let src_y = (fh as usize).saturating_sub(copy_h) / 2;
-        let dst_x = (self.target_w as usize).saturating_sub(copy_w) / 2;
-        let dst_y = (self.target_h as usize).saturating_sub(copy_h) / 2;
-        let dst_stride = self.target_w as usize * 4;
-        let src_stride = pitch as usize;
-
-        for row in 0..copy_h {
-            let s = (src_y + row) * src_stride + src_x * 4;
-            let d = (dst_y + row) * dst_stride + dst_x * 4;
-            let (Some(srow), Some(drow)) = (
-                src.get(s..s + copy_w * 4),
-                latest.get_mut(d..d + copy_w * 4),
+        let copied = (from.0.min(to.0) as usize, from.1.min(to.1) as usize);
+        let margin = |whole: u32, part: usize| (whole as usize - part) / 2;
+        let to_row = to.0 as usize * 4;
+        for row in 0..copied.1 {
+            let start = (margin(from.1, copied.1) + row) * from_row + margin(from.0, copied.0) * 4;
+            let end = (margin(to.1, copied.1) + row) * to_row + margin(to.0, copied.0) * 4;
+            let (Some(source), Some(target)) = (
+                read.get(start..start + copied.0 * 4),
+                pixels.bytes.get_mut(end..end + copied.0 * 4),
             ) else {
                 break;
             };
-            drow.copy_from_slice(srow);
+            target.copy_from_slice(source);
         }
-        self.primed.store(true, std::sync::atomic::Ordering::SeqCst);
+        pixels.came_at = Some(Instant::now());
         Ok(())
     }
 
-    fn on_closed(&mut self) -> Result<(), Self::Error> {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    fn on_closed(&mut self) -> Result<(), Failure> {
+        self.closed.store(true, SeqCst);
         Ok(())
     }
 }
 
-#[cfg(windows)]
-#[derive(Clone, Copy)]
-pub(crate) enum CaptureTarget {
-    Window { hwnd: u64 },
-    Monitor { hmonitor: isize },
+pub fn can_hide_border() -> bool {
+    GraphicsCaptureApi::is_border_settings_supported().unwrap_or(false)
 }
 
-#[cfg(windows)]
-fn start_session(
-    target: CaptureTarget,
-    flags: WgcFlags,
+pub fn border() -> DrawBorderSettings {
+    if can_hide_border() {
+        DrawBorderSettings::WithoutBorder
+    } else {
+        DrawBorderSettings::Default
+    }
+}
+
+fn interval(fps: u32) -> MinimumUpdateIntervalSettings {
+    match GraphicsCaptureApi::is_minimum_update_interval_supported() {
+        Ok(true) => {
+            MinimumUpdateIntervalSettings::Custom(Duration::from_micros(1_000_000 / u64::from(fps)))
+        }
+        _ => MinimumUpdateIntervalSettings::Default,
+    }
+}
+
+fn start(target: Target, image: Image, fps: u32) -> Result<Running, String> {
+    let closed = Arc::new(AtomicBool::new(false));
+    let flags = (image, Arc::clone(&closed));
+    macro_rules! run {
+        ($item:expr) => {
+            Copier::start_free_threaded(Settings::new(
+                $item,
+                CursorCaptureSettings::WithCursor,
+                border(),
+                SecondaryWindowSettings::Default,
+                interval(fps),
+                DirtyRegionSettings::Default,
+                ColorFormat::Bgra8,
+                flags,
+            ))
+        };
+    }
+    let control = match target {
+        Target::Window { hwnd } => {
+            let window = Window::from_raw_hwnd(hwnd as *mut c_void);
+            if !window.is_valid() {
+                return Err("window is gone; pick another source".into());
+            }
+            run!(window)
+        }
+        Target::Monitor { hmonitor } => run!(Monitor::from_raw_hmonitor(hmonitor as *mut c_void)),
+    };
+    let control = control.map_err(|e| e.to_string())?;
+    Ok(Running { control, closed })
+}
+
+async fn stop(running: Running) {
+    let _ = spawn_blocking(move || running.control.stop()).await;
+}
+
+async fn run(
+    target: Target,
+    image: Image,
     fps: u32,
-) -> Result<windows_capture::capture::CaptureControl<WgcCapture, WgcError>, String> {
-    use windows_capture::capture::GraphicsCaptureApiHandler;
-    use windows_capture::settings::{
-        ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-        MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
-    };
-
-    let try_start = |interval: MinimumUpdateIntervalSettings| -> Result<_, String> {
-        macro_rules! start {
-            ($item:expr) => {
-                WgcCapture::start_free_threaded(Settings::new(
-                    $item,
-                    CursorCaptureSettings::WithCursor,
-                    DrawBorderSettings::WithoutBorder,
-                    SecondaryWindowSettings::Default,
-                    interval,
-                    DirtyRegionSettings::Default,
-                    ColorFormat::Bgra8,
-                    flags.clone(),
-                ))
-                .map_err(|e| e.to_string())
-            };
-        }
-
-        match target {
-            CaptureTarget::Window { hwnd } => {
-                let window =
-                    windows_capture::window::Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void);
-                if !window.is_valid() {
-                    return Err("window is gone; pick another source".into());
-                }
-                start!(window)
-            }
-            CaptureTarget::Monitor { hmonitor } => {
-                start!(windows_capture::monitor::Monitor::from_raw_hmonitor(
-                    hmonitor as *mut std::ffi::c_void
-                ))
-            }
-        }
-    };
-
-    let period = std::time::Duration::from_micros(1_000_000 / fps.max(1) as u64);
-    match try_start(MinimumUpdateIntervalSettings::Custom(period)) {
-        Ok(control) => Ok(control),
+    opened: oneshot::Sender<Result<(), String>>,
+    stopped: Arc<AtomicBool>,
+) {
+    let copied = image.clone();
+    let first = spawn_blocking(move || start(target, copied, fps)).await;
+    let first = match first.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(first) => first,
         Err(e) => {
-            mlog!(
-                LogCat::Stream,
-                "[wgc] custom update interval unsupported ({e}); falling back to default"
-            );
-            try_start(MinimumUpdateIntervalSettings::Default)
+            let _ = opened.send(Err(e));
+            return;
+        }
+    };
+    let _ = opened.send(Ok(()));
+    let mut running = Some(first);
+    let mut started = Instant::now();
+    while !stopped.load(SeqCst) {
+        sleep(CHECK_EVERY).await;
+        let is_closed = running
+            .as_ref()
+            .is_none_or(|running| running.closed.load(SeqCst));
+        let is_frozen = started.elapsed() > YOUNGEST_RESTART && image.is_older_than(FROZEN_AFTER);
+        if stopped.load(SeqCst) || !(is_closed || is_frozen) {
+            continue;
+        }
+        if let Some(old) = running.take() {
+            stop(old).await;
+        }
+        info!("[wgc] restart, closed: {is_closed}");
+        let copied = image.clone();
+        match spawn_blocking(move || start(target, copied, fps)).await {
+            Ok(Ok(new)) => {
+                running = Some(new);
+                started = Instant::now();
+            }
+            result => {
+                warn!("[wgc] not restarted: {:?}", result.map(|new| new.err()));
+                sleep(RETRY_DELAY).await;
+            }
         }
     }
-}
-
-#[cfg(windows)]
-pub(crate) fn start_capture(
-    target: CaptureTarget,
-    w: u32,
-    h: u32,
-    fps: u32,
-) -> Result<WgcHandle, String> {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    let (pipe_name, server) = super::capture_pipe::new_video_pipe()?;
-
-    let latest: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(vec![0u8; (w * h * 4) as usize]));
-    let stop: super::StopFlag = Arc::new(AtomicBool::new(false));
-    let primed: super::StopFlag = Arc::new(AtomicBool::new(false));
-    let flags = WgcFlags {
-        target_w: w,
-        target_h: h,
-        latest: latest.clone(),
-        closed: Arc::new(AtomicBool::new(false)),
-        primed: primed.clone(),
-        last_frame_ms: Arc::new(AtomicU64::new(now_ms())),
-    };
-
-    let first_closed = flags.closed.clone();
-    let control = start_session(target, flags.clone(), fps)?;
-
-    let stop_s = stop.clone();
-    let flags_s = flags.clone();
-    let session = tauri::async_runtime::spawn(async move {
-        let mut control = Some(control);
-        let mut closed = first_closed;
-        let mut started = tokio::time::Instant::now();
-        loop {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            if stop_s.load(Ordering::SeqCst) {
-                break;
-            }
-            let stale = now_ms().saturating_sub(flags_s.last_frame_ms.load(Ordering::SeqCst))
-                > FRAME_STALE.as_millis() as u64;
-            let dead = closed.load(Ordering::SeqCst) || control.is_none();
-            if !(dead || (stale && started.elapsed() > SESSION_MIN_AGE)) {
-                continue;
-            }
-            if let Some(c) = control.take() {
-                let _ = tokio::task::spawn_blocking(move || c.stop()).await;
-            }
-            if stop_s.load(Ordering::SeqCst) {
-                break;
-            }
-            mlog!(
-                LogCat::Stream,
-                "[wgc] session {}; recreating",
-                if dead { "closed" } else { "stale" }
-            );
-            closed = Arc::new(AtomicBool::new(false));
-            flags_s.last_frame_ms.store(now_ms(), Ordering::SeqCst);
-            match start_session(
-                target,
-                WgcFlags {
-                    closed: closed.clone(),
-                    ..flags_s.clone()
-                },
-                fps,
-            ) {
-                Ok(c) => {
-                    control = Some(c);
-                    started = tokio::time::Instant::now();
-                }
-                Err(e) => {
-                    mlog!(LogCat::Stream, "[wgc] recreate failed: {e}");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
-            }
-        }
-        if let Some(c) = control.take() {
-            let _ = tokio::task::spawn_blocking(move || c.stop()).await;
-        }
-    });
-
-    let frame_bytes = (w * h * 4) as usize;
-    let writer = super::capture_pipe::spawn_paced_writer(
-        server,
-        latest,
-        stop.clone(),
-        primed.clone(),
-        fps,
-        frame_bytes,
-    );
-
-    let label = match target {
-        CaptureTarget::Window { hwnd } => format!("hwnd={hwnd:#x}"),
-        CaptureTarget::Monitor { hmonitor } => format!("hmonitor={hmonitor:#x}"),
-    };
-    mlog!(
-        LogCat::Stream,
-        "[wgc] capturing {label} {w}x{h} @ {fps}fps, pipe {pipe_name}"
-    );
-    Ok(WgcHandle {
-        pipe_name,
-        width: w,
-        height: h,
-        session: Some(session),
-        writer: Some(writer),
-        stop,
-        primed,
-    })
+    if let Some(running) = running {
+        stop(running).await;
+    }
 }

@@ -31,40 +31,24 @@ pub(crate) fn target_is_64bit(pid: u32) -> Result<bool, String> {
     }
 }
 
-pub(crate) fn inject(
-    pid: u32,
-    thread_id: u32,
-    process_is_64bit: bool,
-    anticheat: bool,
-) -> Result<(), String> {
-    let hook = super::resolve_binary(if process_is_64bit {
-        "graphics-hook64.dll"
-    } else {
-        "graphics-hook32.dll"
-    })?;
-
-    let matching = HOST_IS_64 == process_is_64bit;
-    if matching && !anticheat {
-        inject_direct(pid, &hook)
-    } else {
-        let helper = super::resolve_binary(if process_is_64bit {
-            "inject-helper64.exe"
-        } else {
-            "inject-helper32.exe"
-        })?;
-        let id = if anticheat { thread_id } else { pid };
-        let status = std::process::Command::new(&helper)
-            .arg(&hook)
-            .arg(if anticheat { "1" } else { "0" })
-            .arg(id.to_string())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("spawn inject-helper: {e}"))?;
-        if !status.success() {
-            return Err(format!("inject-helper failed (code {:?})", status.code()));
-        }
-        Ok(())
+pub(crate) fn inject(pid: u32, process_is_64bit: bool) -> Result<(), String> {
+    let bits = if process_is_64bit { 64 } else { 32 };
+    let hook = super::resolve_binary(&format!("graphics-hook{bits}.dll"))?;
+    if HOST_IS_64 == process_is_64bit {
+        return inject_direct(pid, &hook);
     }
+    let helper = super::resolve_binary(&format!("inject-helper{bits}.exe"))?;
+    let status = std::process::Command::new(&helper)
+        .arg(&hook)
+        .arg("0")
+        .arg(pid.to_string())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("spawn inject-helper: {e}"))?;
+    if !status.success() {
+        return Err(format!("inject-helper failed (code {:?})", status.code()));
+    }
+    Ok(())
 }
 
 fn inject_direct(pid: u32, hook: &Path) -> Result<(), String> {

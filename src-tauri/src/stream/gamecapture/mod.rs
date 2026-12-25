@@ -1,25 +1,15 @@
-#[cfg(windows)]
 mod capture;
-#[cfg(windows)]
 mod frame;
-#[cfg(windows)]
 mod inject;
-#[cfg(windows)]
 mod offsets;
-#[cfg(windows)]
 mod protocol;
-#[cfg(windows)]
 mod session;
 
-#[cfg(windows)]
-pub(crate) use capture::{start, GameCaptureHandle};
-#[cfg(windows)]
+pub(crate) use capture::GameSession;
 pub(crate) use session::describe;
 
-#[cfg(windows)]
 use std::path::PathBuf;
 
-#[cfg(windows)]
 pub(crate) fn resolve_binary(name: &str) -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

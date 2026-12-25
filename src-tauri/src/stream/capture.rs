@@ -1,213 +1,125 @@
-#[cfg(windows)]
-use crate::logging::{mlog, LogCat};
+use std::time::Duration;
 
 #[cfg(windows)]
-const WGC_FULLSCREEN_PROBE: std::time::Duration = std::time::Duration::from_millis(1500);
+use super::{capture_pipe::FramePipe, gamecapture::GameSession, wgc::WgcSession};
+use super::{ffmpeg_args::VideoArgs, sources::CaptureSource};
 
-#[cfg(windows)]
-pub async fn start_capture_for(
-    source: &super::CaptureSource,
+pub struct Capture {
+    source: CaptureSource,
     fps: u32,
-) -> Result<Option<super::CaptureHandle>, String> {
-    use super::wgc::{start_capture, CaptureTarget};
-    use super::CaptureHandle;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+    backend: Backend,
+}
 
-    match source {
-        super::CaptureSource::Window { hwnd, .. } => {
-            let h = HWND(*hwnd as *mut std::ffi::c_void);
-            let fullscreen = unsafe { IsIconic(h).as_bool() } || covers_monitor(h);
-            if !fullscreen {
-                let target = CaptureTarget::Window { hwnd: *hwnd };
-                let (w, h2) = target_size_even(target)?;
-                mlog!(
-                    LogCat::Stream,
-                    "[capture] windowed WGC hwnd={hwnd:#x} {w}x{h2}"
-                );
-                return Ok(Some(CaptureHandle::Wgc(start_capture(target, w, h2, fps)?)));
-            }
-            Ok(Some(capture_fullscreen_window(*hwnd, fps).await?))
+enum Backend {
+    #[cfg(windows)]
+    Wgc(WgcSession),
+    #[cfg(windows)]
+    Game(GameSession),
+    Ddagrab {
+        monitor_index: u32,
+    },
+}
+
+pub enum Feed {
+    #[cfg(windows)]
+    Pipe(FramePipe),
+    Ddagrab {
+        monitor_index: u32,
+    },
+}
+
+impl Feed {
+    pub fn args(&self) -> VideoArgs<'_> {
+        match self {
+            #[cfg(windows)]
+            Self::Pipe(pipe) => VideoArgs::Pipe {
+                path: &pipe.path,
+                width: pipe.width,
+                height: pipe.height,
+            },
+            Self::Ddagrab { monitor_index } => VideoArgs::Ddagrab {
+                monitor_index: *monitor_index,
+            },
         }
-        super::CaptureSource::Monitor { index } => match hmonitor_for_index(*index) {
-            Some(hmonitor) => {
-                let target = CaptureTarget::Monitor { hmonitor };
-                match target_size_even(target).and_then(|(w, h)| start_capture(target, w, h, fps)) {
-                    Ok(handle) => {
-                        mlog!(LogCat::Stream, "[capture] monitor {index} via WGC");
-                        Ok(Some(CaptureHandle::Wgc(handle)))
-                    }
-                    Err(e) => {
-                        mlog!(
-                            LogCat::Stream,
-                            "[capture] wgc monitor capture failed ({e}); falling back to ddagrab"
-                        );
-                        Ok(None)
-                    }
-                }
-            }
-            None => {
-                mlog!(
-                    LogCat::Stream,
-                    "[capture] monitor {index} not mapped; falling back to ddagrab"
-                );
-                Ok(None)
-            }
-        },
     }
+}
+
+impl Capture {
+    pub async fn open(source: &CaptureSource, fps: u32) -> Result<Self, String> {
+        #[cfg(windows)]
+        let opened = windows_only::open(source, fps).await;
+        #[cfg(not(windows))]
+        let opened = Err::<Backend, _>("capture only works on Windows".to_string());
+        Ok(Self {
+            source: source.clone(),
+            fps,
+            backend: opened?,
+        })
+    }
+
+    pub async fn keep_or_open(
+        old: Option<Self>,
+        source: &CaptureSource,
+        fps: u32,
+    ) -> Result<Self, String> {
+        if let Some(old) = old {
+            if old.source == *source && old.fps == fps && old.backend.is_current(source) {
+                return Ok(old);
+            }
+            old.close().await;
+        }
+        Self::open(source, fps).await
+    }
+
+    pub fn feed(&self, fps: u32) -> Result<Feed, String> {
+        match &self.backend {
+            #[cfg(windows)]
+            Backend::Wgc(session) => Ok(Feed::Pipe(FramePipe::open(&session.image, fps)?)),
+            #[cfg(windows)]
+            Backend::Game(session) => Ok(Feed::Pipe(FramePipe::open(&session.image, fps)?)),
+            Backend::Ddagrab { monitor_index } => Ok(Feed::Ddagrab {
+                monitor_index: *monitor_index,
+            }),
+        }
+    }
+
+    pub async fn close(self) {
+        match self.backend {
+            #[cfg(windows)]
+            Backend::Wgc(session) => session.close().await,
+            #[cfg(windows)]
+            Backend::Game(session) => session.close().await,
+            Backend::Ddagrab { .. } => {}
+        }
+    }
+}
+
+impl Backend {
+    fn is_current(&self, source: &CaptureSource) -> bool {
+        match self {
+            #[cfg(windows)]
+            Self::Wgc(session) => windows_only::is_current(source, &session.image, false),
+            #[cfg(windows)]
+            Self::Game(session) => {
+                !session.has_ended() && windows_only::is_current(source, &session.image, true)
+            }
+            Self::Ddagrab { .. } => false,
+        }
+    }
+}
+
+pub fn frames_due(elapsed: Duration, fps: u32, written: u64) -> u64 {
+    let due = elapsed.as_micros() * u128::from(fps) / 1_000_000 + 1;
+    (due as u64).saturating_sub(written)
 }
 
 #[cfg(windows)]
-async fn capture_fullscreen_window(hwnd: u64, fps: u32) -> Result<super::CaptureHandle, String> {
-    use super::wgc::{start_capture, CaptureTarget};
-    use super::CaptureHandle;
-
-    let target = CaptureTarget::Window { hwnd };
-    if let Ok((w, h)) = target_size_even(target) {
-        if let Ok(wgc) = start_capture(target, w, h, fps) {
-            let deadline = tokio::time::Instant::now() + WGC_FULLSCREEN_PROBE;
-            while tokio::time::Instant::now() < deadline {
-                if wgc.primed.load(std::sync::atomic::Ordering::SeqCst) {
-                    mlog!(
-                        LogCat::Stream,
-                        "[capture] window {hwnd:#x} fullscreen but WGC composites (borderless); using WGC"
-                    );
-                    return Ok(CaptureHandle::Wgc(wgc));
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            mlog!(
-                LogCat::Stream,
-                "[capture] window {hwnd:#x} exclusive fullscreen (WGC black); injecting game-capture"
-            );
-            wgc.shutdown().await;
-        }
-    }
-
-    let (gw, gh) = monitor_size_even(hwnd);
-    let gc = super::gamecapture::start(hwnd, gw, gh, fps)
-        .await
-        .map_err(|e| format!("couldn't capture the game window: {e}"))?;
-    Ok(CaptureHandle::Game(gc))
-}
+pub use windows_only::diagnostics;
 
 #[cfg(not(windows))]
-pub async fn start_capture_for(
-    _source: &super::CaptureSource,
-    _fps: u32,
-) -> Result<Option<super::CaptureHandle>, String> {
-    Ok(None)
+pub fn diagnostics(source: &CaptureSource) -> String {
+    format!("source: {source:?}\n")
 }
 
 #[cfg(windows)]
-fn even(v: i32) -> u32 {
-    (v.max(2) as u32) & !1
-}
-
-#[cfg(windows)]
-pub(crate) fn hmonitor_for_index(index: u32) -> Option<isize> {
-    let device = super::list_monitors()
-        .ok()?
-        .into_iter()
-        .find(|m| m.index == index)?
-        .device_name;
-    windows_capture::monitor::Monitor::enumerate()
-        .ok()?
-        .into_iter()
-        .find(|m| m.device_name().map(|d| d == device).unwrap_or(false))
-        .map(|m| m.as_raw_hmonitor() as isize)
-}
-
-#[cfg(windows)]
-fn hmonitor_size(hmonitor: isize) -> Option<(i32, i32)> {
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GetMonitorInfoW(HMONITOR(hmonitor as *mut std::ffi::c_void), &mut info) }.as_bool()
-    {
-        let r = info.rcMonitor;
-        Some((r.right - r.left, r.bottom - r.top))
-    } else {
-        None
-    }
-}
-
-#[cfg(windows)]
-pub(crate) fn monitor_size(hwnd: windows::Win32::Foundation::HWND) -> Option<(i32, i32)> {
-    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-    hmonitor_size(mon.0 as isize)
-}
-
-#[cfg(windows)]
-pub(crate) fn monitor_size_even(hwnd: u64) -> (u32, u32) {
-    use windows::Win32::Foundation::HWND;
-    monitor_size(HWND(hwnd as *mut std::ffi::c_void))
-        .map(|(w, h)| (even(w), even(h)))
-        .unwrap_or((1920, 1080))
-}
-
-#[cfg(windows)]
-pub(crate) fn covers_monitor(hwnd: windows::Win32::Foundation::HWND) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
-
-    let mut wr = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut wr) }.is_err() {
-        return false;
-    }
-    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-    let mut mi = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if !unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
-        return false;
-    }
-    let mr = mi.rcMonitor;
-    let tol = 2;
-    (wr.left - mr.left).abs() <= tol
-        && (wr.top - mr.top).abs() <= tol
-        && (wr.right - mr.right).abs() <= tol
-        && (wr.bottom - mr.bottom).abs() <= tol
-}
-
-#[cfg(windows)]
-pub(crate) fn target_size_even(target: super::wgc::CaptureTarget) -> Result<(u32, u32), String> {
-    use super::wgc::CaptureTarget;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
-
-    let (w, h) = match target {
-        CaptureTarget::Monitor { hmonitor } => {
-            hmonitor_size(hmonitor).ok_or_else(|| "monitor size unavailable".to_string())?
-        }
-        CaptureTarget::Window { hwnd } => {
-            let hwin = HWND(hwnd as *mut std::ffi::c_void);
-            if unsafe { IsIconic(hwin).as_bool() } {
-                if let Some(s) = monitor_size(hwin) {
-                    (s.0, s.1)
-                } else {
-                    window_size(hwnd)?
-                }
-            } else {
-                window_size(hwnd)?
-            }
-        }
-    };
-    Ok((even(w), even(h)))
-}
-
-#[cfg(windows)]
-fn window_size(hwnd: u64) -> Result<(i32, i32), String> {
-    let window = windows_capture::window::Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void);
-    Ok((
-        window.width().map_err(|e| e.to_string())?,
-        window.height().map_err(|e| e.to_string())?,
-    ))
-}
+mod windows_only;

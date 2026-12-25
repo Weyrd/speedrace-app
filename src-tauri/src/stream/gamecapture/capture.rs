@@ -1,179 +1,120 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
+use tokio::time::timeout;
 
-use crate::logging::{mlog, LogCat};
+use super::frame::SharedTextureReader;
+use super::session::{inject_and_wait, Hook};
+use crate::logging::{info, warn};
+use crate::stream::capture_pipe::Image;
 
-const START_TIMEOUT: Duration = Duration::from_secs(10);
-const HANDLE_RECHECK: Duration = Duration::from_millis(250);
+const HOOK_LIMIT: Duration = Duration::from_secs(10);
+const HANDLE_CHECK: Duration = Duration::from_millis(250);
+const NO_TEXTURE_PAUSE: Duration = Duration::from_millis(100);
+const FAILING_LIMIT: Duration = Duration::from_secs(2);
 
-pub struct GameCaptureHandle {
-    pub pipe_name: String,
-    pub width: u32,
-    pub height: u32,
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) capture: Option<std::thread::JoinHandle<()>>,
-    pub(crate) writer: Option<tauri::async_runtime::JoinHandle<()>>,
-}
-
-impl GameCaptureHandle {
-    pub async fn shutdown(self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(w) = self.writer {
-            w.abort();
-            let _ = w.await;
-        }
-        if let Some(c) = self.capture {
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = c.join();
-            })
-            .await;
-        }
-        mlog!(LogCat::Stream, "[gc] capture stopped");
-    }
-}
-
-pub(crate) async fn start(
-    hwnd: u64,
-    w: u32,
-    h: u32,
-    fps: u32,
-) -> Result<GameCaptureHandle, String> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let primed = Arc::new(AtomicBool::new(false));
-    let latest: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(vec![0u8; w as usize * h as usize * 4]));
-    let (tx, rx) = oneshot::channel::<Result<(), String>>();
-
-    let (stop_c, primed_c, latest_c) = (stop.clone(), primed.clone(), latest.clone());
-    let capture = std::thread::spawn(move || {
-        capture_thread(hwnd, fps, w, h, stop_c, primed_c, latest_c, tx);
-    });
-
-    // wait only for injection
-    match tokio::time::timeout(START_TIMEOUT, rx).await {
-        Ok(Ok(Ok(()))) => {}
-        Ok(Ok(Err(e))) => {
-            stop.store(true, Ordering::SeqCst);
-            return Err(e);
-        }
-        Ok(Err(_)) => {
-            stop.store(true, Ordering::SeqCst);
-            return Err("game-capture ended before arming".into());
-        }
-        Err(_) => {
-            stop.store(true, Ordering::SeqCst);
-            return Err("game-capture injection timed out".into());
-        }
-    }
-
-    let frame_bytes = w as usize * h as usize * 4;
-    let (pipe_name, server) = crate::stream::capture_pipe::new_video_pipe().inspect_err(|_| {
-        stop.store(true, Ordering::SeqCst);
-    })?;
-
-    let writer = crate::stream::capture_pipe::spawn_paced_writer(
-        server,
-        latest,
-        stop.clone(),
-        primed,
-        fps,
-        frame_bytes,
-    );
-    mlog!(
-        LogCat::Stream,
-        "[gc] armed hwnd={hwnd:#x}, pipe {w}x{h} @ {fps}fps {pipe_name}; awaiting game frames"
-    );
-    Ok(GameCaptureHandle {
-        pipe_name,
-        width: w,
-        height: h,
-        stop,
-        capture: Some(capture),
-        writer: Some(writer),
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn capture_thread(
-    hwnd: u64,
-    fps: u32,
-    w: u32,
-    h: u32,
+pub struct GameSession {
+    pub image: Image,
     stop: Arc<AtomicBool>,
-    primed: Arc<AtomicBool>,
-    latest: Arc<Mutex<Vec<u8>>>,
-    tx: oneshot::Sender<Result<(), String>>,
-) {
-    let armed = match super::session::inject_and_arm(hwnd, fps) {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = tx.send(Err(e));
-            return;
-        }
-    };
-    if tx.send(Ok(())).is_err() {
-        armed.release();
-        return;
+    thread: Option<JoinHandle<()>>,
+}
+
+impl GameSession {
+    pub async fn open(hwnd: u64, size: (u32, u32), fps: u32) -> Result<Self, String> {
+        let (send, hooked) = oneshot::channel();
+        let image = Image::new(size);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (copied, stopped) = (image.clone(), Arc::clone(&stop));
+        let session = Self {
+            image,
+            stop,
+            thread: Some(thread::spawn(move || {
+                match inject_and_wait(hwnd, fps) {
+                    Ok(hook) => {
+                        if send.send(Ok(())).is_ok() {
+                            copy(&hook, hwnd, fps, &copied, &stopped);
+                        }
+                        hook.release();
+                    }
+                    Err(e) => {
+                        let _ = send.send(Err(e));
+                    }
+                };
+            })),
+        };
+        let hooked = timeout(HOOK_LIMIT, hooked).await;
+        hooked
+            .map_err(|_| "injection timed out")?
+            .map_err(|_| "injection thread ended")??;
+        info!("[gc] armed {}x{} @ {fps}fps", size.0, size.1);
+        Ok(session)
     }
 
-    let mut reader = match super::frame::SharedTextureReader::new() {
-        Ok(r) => r,
+    pub fn has_ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    pub async fn close(mut self) {
+        self.stop.store(true, SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+        }
+        info!("[gc] capture stopped");
+    }
+}
+
+impl Drop for GameSession {
+    fn drop(&mut self) {
+        self.stop.store(true, SeqCst);
+    }
+}
+
+fn copy(hook: &Hook, hwnd: u64, fps: u32, image: &Image, stopped: &AtomicBool) {
+    let mut reader = match SharedTextureReader::new() {
+        Ok(reader) => reader,
         Err(e) => {
-            mlog!(LogCat::Stream, "[gc] D3D11 device failed: {e}");
-            armed.release();
+            warn!("[gc] D3D11 device failed: {e}");
             return;
         }
     };
-    let period = Duration::from_millis((1000 / fps.max(1)).max(1) as u64);
-    let max_fails = (2000 / period.as_millis().max(1)) as u32 + 1;
-    let mut fails = 0u32;
-    let mut buf = vec![0u8; w as usize * h as usize * 4];
-    let mut recheck = Instant::now() - Duration::from_secs(1);
-    while !stop.load(Ordering::SeqCst) {
-        let t = Instant::now();
-        if reader.current_handle() == 0 || recheck.elapsed() >= HANDLE_RECHECK {
-            recheck = Instant::now();
-            if let Some((tex, _, _)) = armed.try_texture(hwnd) {
-                if tex != reader.current_handle() {
-                    match reader.open_texture(tex) {
-                        Ok((tw, th)) => {
-                            mlog!(LogCat::Stream, "[gc] texture {tw}x{th} (handle {tex:#x})");
-                            fails = 0;
-                        }
-                        Err(e) => mlog!(LogCat::Stream, "[gc] open shared texture failed: {e}"),
-                    }
+    let period = Duration::from_secs(1) / fps;
+    let mut read = image.lock().bytes.clone();
+    let mut checked_at: Option<Instant> = None;
+    let mut good_at = Instant::now();
+    while !stopped.load(SeqCst) {
+        let started = Instant::now();
+        let is_known = reader.current_handle() != 0;
+        if !is_known || checked_at.is_none_or(|at| at.elapsed() >= HANDLE_CHECK) {
+            checked_at = Some(started);
+            let texture = hook.try_texture(hwnd);
+            if let Some(texture) = texture.filter(|new| *new != reader.current_handle()) {
+                match reader.open_texture(texture) {
+                    Ok((width, height)) => info!("[gc] texture {width}x{height}"),
+                    Err(e) => warn!("[gc] texture not opened: {e}"),
                 }
+                good_at = started;
             }
         }
         if reader.current_handle() == 0 {
-            std::thread::sleep(Duration::from_millis(100));
+            thread::sleep(NO_TEXTURE_PAUSE);
             continue;
         }
-        match reader.read_into(&mut buf, w, h) {
-            Ok(()) => {
-                fails = 0;
-                if let Ok(mut l) = latest.lock() {
-                    if l.len() == buf.len() {
-                        l.copy_from_slice(&buf);
-                    }
-                }
-                primed.store(true, Ordering::SeqCst);
-            }
-            Err(_) => {
-                fails += 1;
-                if fails >= max_fails {
-                    mlog!(LogCat::Stream, "[gc] texture read failing; re-acquiring");
-                    reader.clear();
-                    fails = 0;
-                }
-            }
+        if reader
+            .read_into(&mut read, image.width, image.height)
+            .is_ok()
+        {
+            good_at = started;
+            let mut pixels = image.lock();
+            std::mem::swap(&mut pixels.bytes, &mut read);
+            pixels.came_at = Some(started);
+        } else if good_at.elapsed() > FAILING_LIMIT {
+            warn!("[gc] texture unreadable, asked again");
+            reader.clear();
+            good_at = started;
         }
-        let el = t.elapsed();
-        if el < period {
-            std::thread::sleep(period - el);
-        }
+        thread::sleep(period.saturating_sub(started.elapsed()));
     }
-    armed.release();
 }

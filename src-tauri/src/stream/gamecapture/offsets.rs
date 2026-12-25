@@ -1,6 +1,5 @@
 use super::protocol::GraphicsOffsets;
 
-#[cfg(windows)]
 pub(crate) fn load(process_is_64bit: bool) -> Result<GraphicsOffsets, String> {
     use std::sync::OnceLock;
     static C64: OnceLock<GraphicsOffsets> = OnceLock::new();
@@ -14,7 +13,6 @@ pub(crate) fn load(process_is_64bit: bool) -> Result<GraphicsOffsets, String> {
     Ok(*cell.get().unwrap_or(&o))
 }
 
-#[cfg(windows)]
 fn probe(is64: bool) -> Result<GraphicsOffsets, String> {
     use std::os::windows::process::CommandExt;
     let name = if is64 {
@@ -31,11 +29,6 @@ fn probe(is64: bool) -> Result<GraphicsOffsets, String> {
         return Err(format!("{name} exited {:?}", out.status.code()));
     }
     parse(&String::from_utf8_lossy(&out.stdout))
-}
-
-#[cfg(not(windows))]
-pub(crate) fn load(_process_is_64bit: bool) -> Result<GraphicsOffsets, String> {
-    Err("game capture is only supported on Windows".into())
 }
 
 fn parse(text: &str) -> Result<GraphicsOffsets, String> {

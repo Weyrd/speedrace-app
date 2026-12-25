@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_SAMPLE_DESC,
 };
 
-use crate::logging::{mlog, LogCat};
+use crate::logging::info;
 
 #[derive(Clone, Copy)]
 enum PixelConv {
@@ -111,13 +111,9 @@ impl SharedTextureReader {
 
             let (staging_fmt, conv) = resolve_format(desc.Format)
                 .ok_or_else(|| format!("unsupported shared-texture format {}", desc.Format.0))?;
-            mlog!(
-                LogCat::Stream,
+            info!(
                 "[gc] shared texture format {} (staging {}) {}x{}",
-                desc.Format.0,
-                staging_fmt.0,
-                desc.Width,
-                desc.Height
+                desc.Format.0, staging_fmt.0, desc.Width, desc.Height
             );
 
             let sdesc = D3D11_TEXTURE2D_DESC {
