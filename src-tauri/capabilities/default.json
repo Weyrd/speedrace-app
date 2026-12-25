@@ -8,11 +8,9 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-size",
-    "opener:default",
-    "store:default",
-    "deep-link:default",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
     "updater:default",
-    "process:default",
-    "global-shortcut:default"
+    "process:allow-restart"
   ]
 }

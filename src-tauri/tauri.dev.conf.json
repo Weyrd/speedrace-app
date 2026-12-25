@@ -4,7 +4,14 @@
   "app": {
     "windows": [
       {
-        "title": "Speedrace Dev"
+        "label": "main",
+        "title": "Speedrace Dev",
+        "width": 400,
+        "height": 600,
+        "resizable": false,
+        "decorations": true,
+        "center": true,
+        "visible": true
       }
     ]
   },

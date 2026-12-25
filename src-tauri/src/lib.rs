@@ -1,298 +1,100 @@
-mod api;
-mod auth;
-mod autosplit;
+#![cfg_attr(not(windows), allow(dead_code, unused_variables))]
+
+mod account;
+mod clock;
 mod commands;
 mod config;
-mod counter;
-mod events;
-mod lifecycle;
 mod logging;
-mod models;
+mod race;
+mod replay;
+mod report;
+mod server;
 mod settings;
+mod shortcut;
+mod splits;
 mod state;
+mod storage;
 mod stream;
 mod training;
-mod upload;
-mod ws;
+mod view;
+mod window;
 
-use logging::{mlog, LogCat};
-use models::AppState;
-use state::{GlobalState, LockGlobalState, SharedState};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_global_shortcut::ShortcutState;
 
-use std::sync::{Arc, Mutex};
-use tauri::Manager;
-use tauri_plugin_deep_link::DeepLinkExt;
-
-fn minimize_to_tray(window: &tauri::Window) {
-    use tauri::Emitter;
-
-    let app = window.app_handle();
-
-    let flag = app
-        .path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join("tray_hint_shown"));
-    let first_time = flag.as_ref().map(|p| !p.exists()).unwrap_or(false);
-
-    if first_time {
-        if let Some(path) = &flag {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(path, b"1");
-        }
-        let _ = window.unminimize();
-        let _ = window.emit("window:tray_hint", ());
-    } else {
-        let _ = window.hide();
-    }
-}
-
-#[tauri::command]
-fn hide_to_tray(window: tauri::Window) {
-    let _ = window.hide();
-}
-
-fn fire_finish_hotkey(app: &tauri::AppHandle) {
-    let state = app.state::<SharedState>().inner().clone();
-
-    if training::is_active(&state) {
-        training::reset_by_player(app, &state);
-        return;
-    }
-
-    let (lobby_id, finishing_time_ms) = {
-        let guard = state.lock_state();
-        if guard.app_state != AppState::RaceInProgress {
-            return;
-        }
-        let lobby_id = match &guard.lobby {
-            Some(l) => l.lobby_id.clone(),
-            None => return,
-        };
-        let start = match guard.race_start_at {
-            Some(s) => s,
-            None => return,
-        };
-        let elapsed = guard.server_now_ms() - start;
-        if elapsed < 0 {
-            mlog!(
-                LogCat::Lifecycle,
-                "[hotkey] negative elapsed at finish (raw={elapsed}ms), ignoring finish press"
-            );
-            return;
-        }
-        (lobby_id, elapsed as u64)
-    };
-
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) =
-            commands::lobby_commands::finish_race(&app, &state, lobby_id, finishing_time_ms).await
-        {
-            mlog!(LogCat::Lifecycle, "[hotkey] finish_race error: {e}");
-        }
-    });
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let shared_state: SharedState = Arc::new(Mutex::new(GlobalState::new()));
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::show(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    use tauri_plugin_global_shortcut::ShortcutState;
+                .with_handler(|app, _, event| {
                     if event.state() == ShortcutState::Pressed {
-                        fire_finish_hotkey(app);
+                        shortcut::press(app);
                     }
                 })
                 .build(),
         )
-        .manage(shared_state.clone())
+        .invoke_handler(commands::handler())
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { .. } => {
-                window.app_handle().exit(0);
-            }
-            tauri::WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
-                minimize_to_tray(window);
+            WindowEvent::CloseRequested { .. } => window::quit(window.app_handle()),
+            WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
+                window::minimize(window.app_handle());
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::get_app_state,
-            commands::open_login,
-            commands::get_current_user,
-            commands::logout,
-            commands::retry_connection,
-            commands::publish_stream,
-            commands::stop_stream,
-            commands::get_stream_settings,
-            commands::set_stream_settings,
-            commands::get_detected_encoder,
-            commands::list_encoders,
-            commands::get_capture_source,
-            commands::set_capture_source,
-            commands::restart_preview,
-            commands::open_replay_dir,
-            commands::pick_replay_dir,
-            stream::list_monitors,
-            stream::list_windows,
-            stream::capture_monitor_thumb,
-            stream::capture_window_thumb,
-            stream::capture_supported,
-            commands::get_lobby_state,
-            commands::send_player_finished,
-            commands::send_player_forfeited,
-            commands::acknowledge_results,
-            commands::abandon_upload,
-            commands::retry_upload,
-            commands::get_finish_hotkey,
-            commands::set_finish_hotkey,
-            commands::register_finish_hotkey,
-            commands::unregister_finish_hotkey,
-            commands::sync_clock,
-            commands::get_split_segments,
-            commands::reset_training_attempt,
-            commands::end_training,
-            commands::get_autosplit_state,
-            commands::collect_debug_report,
-            hide_to_tray,
-        ])
-        .setup(move |app| {
-            let app_handle = app.handle().clone();
-
-            #[cfg(not(target_os = "macos"))]
-            {
-                use tauri::menu::{Menu, MenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-
-                let show_i = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
-                let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-
-                TrayIconBuilder::new()
-                    .icon(app.default_window_icon().unwrap().clone())
-                    .tooltip("Speedrace")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "show" => {
-                            if let Some(w) = app.get_webview_window("main") {
-                                let _ = w.unminimize();
-                                let _ = w.show();
-                                let _ = w.set_focus();
-                            }
-                        }
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            let app = tray.app_handle();
-                            if let Some(w) = app.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(false) {
-                                    let _ = w.hide();
-                                } else {
-                                    let _ = w.unminimize();
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
-                                }
-                            }
-                        }
-                    })
-                    .build(app)?;
-            }
-
-            #[cfg(debug_assertions)]
-            app.deep_link().register("speedrace").ok();
-
-            {
-                let app_for_link = app_handle.clone();
-                let state_for_link = shared_state.clone();
-
-                app.deep_link().on_open_url(move |event| {
-                    let app = app_for_link.clone();
-                    let state = state_for_link.clone();
-                    let urls: Vec<String> = event.urls().iter().map(|u| u.to_string()).collect();
-
-                    tauri::async_runtime::spawn(async move {
-                        for url in urls {
-                            if url.starts_with(config::oauth_redirect_uri()) {
-                                auth::oauth::handle_callback(app.clone(), url, state.clone()).await;
-                            }
-                        }
-                    });
-                });
-            }
-
-            {
-                let app_for_sweep = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    stream::sweep_old_replays(&app_for_sweep);
-                });
-            }
-
-            if let Some((offset, _)) = settings::load_clock_offset(&app_handle) {
-                shared_state.lock_state().set_clock_offset(offset);
-            }
-
-            {
-                let app_for_restore = app_handle.clone();
-                let state_for_restore = shared_state.clone();
-
-                tauri::async_runtime::spawn(async move {
-                    lifecycle::restore_session(app_for_restore, state_for_restore).await;
-                });
-            }
-
+        .setup(|app| {
+            window::add_tray(app.handle())?;
+            listen_to_links(app.handle());
+            start_tasks(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(w) = app_handle.get_webview_window("main") {
-                    let _ = w.unminimize();
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            }
+        .expect("the app cannot be built");
+    let folders = storage::Folders::of(app.handle()).expect("the app has no folder");
+    logging::start(&folders, &app.package_info().version.to_string());
+    app.manage(state::Shared::new(settings::first_state(&folders)));
+    app.manage(folders);
+    app.manage(server::http::Server::new());
+    app.manage(stream::Video::default());
 
-            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
-                let state = app_handle.state::<SharedState>().inner().clone();
-                let app = app_handle.clone();
-                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    stream::shutdown(&app, &state, true),
-                ));
-            }
-        });
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => window::show(app),
+        RunEvent::Exit => window::before_exit(app),
+        _ => {}
+    });
+}
+
+fn listen_to_links(app: &AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+
+    #[cfg(debug_assertions)]
+    if let Err(e) = app.deep_link().register(config::LINK_SCHEME) {
+        logging::warn!("login link not registered: {e}");
+    }
+    let handle = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        for url in event.urls() {
+            tauri::async_runtime::spawn(account::login::finish(handle.clone(), url));
+        }
+    });
+}
+
+fn start_tasks(app: &AppHandle) {
+    use tauri::async_runtime::spawn;
+
+    spawn(view::follow(app.clone()));
+    spawn(shortcut::follow(app.clone()));
+    spawn(stream::follow(app.clone()));
+    spawn(stream::encoder::find_working(app.clone()));
+    spawn(replay::remove_old(app.clone()));
+    clock::measure(app);
+    account::restore(app);
 }

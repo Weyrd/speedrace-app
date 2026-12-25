@@ -1,40 +1,29 @@
+use std::io;
+use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_store::StoreExt;
+use tauri_plugin_global_shortcut::Shortcut;
 
-const STORE_PATH: &str = "speedrace_settings.json";
-const FINISH_HOTKEY_KEY: &str = "finish_hotkey";
-const CLOCK_OFFSET_KEY: &str = "clock_offset_ms";
-const CLOCK_SYNCED_AT_KEY: &str = "clock_synced_at";
-const STREAM_MONITOR_KEY: &str = "stream_monitor_index";
-const STREAM_BITRATE_KEY: &str = "stream_bitrate_kbps";
-const STREAM_FRAMERATE_KEY: &str = "stream_framerate";
-const STREAM_RESOLUTION_KEY: &str = "stream_resolution";
-const STREAM_ENCODER_KEY: &str = "stream_encoder";
-const STREAM_REPLAY_DIR_KEY: &str = "stream_replay_dir";
-const STREAM_REPLAY_AUTODELETE_KEY: &str = "stream_replay_autodelete";
-const STREAM_REPLAY_CASUAL_KEY: &str = "stream_replay_casual";
-const STREAM_REPLAY_DELETE_UPLOADED_KEY: &str = "stream_replay_delete_uploaded";
-const STREAM_DEBUG_KEY: &str = "stream_debug";
-const PENDING_UPLOAD_KEY: &str = "pending_upload";
+use crate::clock::Clock;
+use crate::logging::error;
+use crate::state::{change, read, State};
+use crate::storage::{self, Folders};
+use crate::stream::{encoder::Encoder, sources::CaptureSource};
 
-pub const DEFAULT_FINISH_HOTKEY: &str = "CmdOrCtrl+Shift+F";
-pub const DEFAULT_STREAM_BITRATE_KBPS: u32 = 2000;
-pub const DEFAULT_STREAM_FRAMERATE: u32 = 60;
-pub const DEFAULT_STREAM_RESOLUTION: u32 = 720;
-pub const DEFAULT_STREAM_ENCODER: &str = "auto";
-pub const DEFAULT_REPLAY_AUTODELETE: bool = true;
-pub const DEFAULT_REPLAY_CASUAL: bool = false;
-pub const DEFAULT_REPLAY_DELETE_UPLOADED: bool = false;
-pub const DEFAULT_STREAM_DEBUG: bool = false;
+const DEFAULT_SHORTCUT: &str = "CmdOrCtrl+Shift+F";
+const LOWEST_BITRATE_KBPS: u32 = 500;
 
-pub const REPLAY_RETENTION_DAYS: u64 = 7;
-
-pub struct StoredStreamSettings {
-    pub monitor_index: u32,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub shortcut: String,
     pub bitrate_kbps: u32,
     pub framerate: u32,
     pub resolution: u32,
-    pub encoder: String,
+    pub encoder: Option<Encoder>,
     pub replay_dir: String,
     pub replay_autodelete: bool,
     pub replay_casual: bool,
@@ -42,173 +31,156 @@ pub struct StoredStreamSettings {
     pub debug_stream: bool,
 }
 
-pub fn default_replay_dir(app: &AppHandle) -> String {
-    let base = app
-        .path()
-        .video_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map(|p| p.join("Speedrace"));
-    base.map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "Speedrace".to_string())
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct PendingUpload {
-    pub lobby_id: String,
-    pub replay_base: std::path::PathBuf,
-}
-
-pub fn save_pending_upload(
-    app: &AppHandle,
-    lobby_id: &str,
-    replay_base: &std::path::Path,
-) -> Result<(), String> {
-    let store = app.store(STORE_PATH).map_err(|e| e.to_string())?;
-    let value = serde_json::to_value(PendingUpload {
-        lobby_id: lobby_id.to_string(),
-        replay_base: replay_base.to_path_buf(),
-    })
-    .map_err(|e| e.to_string())?;
-    store.set(PENDING_UPLOAD_KEY, value);
-    store.save().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn load_pending_upload(app: &AppHandle) -> Option<PendingUpload> {
-    let store = app.store(STORE_PATH).ok()?;
-    serde_json::from_value(store.get(PENDING_UPLOAD_KEY)?).ok()
-}
-
-pub fn clear_pending_upload(app: &AppHandle) {
-    if let Ok(store) = app.store(STORE_PATH) {
-        store.delete(PENDING_UPLOAD_KEY);
-        let _ = store.save();
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            shortcut: DEFAULT_SHORTCUT.to_string(),
+            bitrate_kbps: 2000,
+            framerate: 60,
+            resolution: 720,
+            encoder: None,
+            replay_dir: String::new(),
+            replay_autodelete: true,
+            replay_casual: false,
+            replay_delete_uploaded: false,
+            debug_stream: false,
+        }
     }
 }
 
-pub fn load_finish_hotkey(app: &AppHandle) -> String {
-    app.store(STORE_PATH)
-        .ok()
-        .and_then(|store| store.get(FINISH_HOTKEY_KEY))
-        .and_then(|v| v.as_str().map(|s| s.to_string()))
-        .unwrap_or_else(|| DEFAULT_FINISH_HOTKEY.to_string())
+impl Settings {
+    fn fill_empty(mut self, folders: &Folders) -> Self {
+        if self.shortcut.is_empty() {
+            self.shortcut = DEFAULT_SHORTCUT.to_string();
+        }
+        if self.replay_dir.is_empty() {
+            self.replay_dir = folders.replays().to_string_lossy().into_owned();
+        }
+        self.bitrate_kbps = self.bitrate_kbps.max(LOWEST_BITRATE_KBPS);
+        self.framerate = self.framerate.max(1);
+        self
+    }
 }
 
-pub fn save_finish_hotkey(app: &AppHandle, accel: &str) -> Result<(), String> {
-    let store = app.store(STORE_PATH).map_err(|e| e.to_string())?;
-    store.set(
-        FINISH_HOTKEY_KEY,
-        serde_json::Value::String(accel.to_string()),
-    );
-    store.save().map_err(|e| e.to_string())?;
-    Ok(())
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SettingsFile {
+    #[serde(deserialize_with = "readable")]
+    finish_hotkey: Option<String>,
+    #[serde(deserialize_with = "readable")]
+    stream_bitrate_kbps: Option<u32>,
+    #[serde(deserialize_with = "readable")]
+    stream_framerate: Option<u32>,
+    #[serde(deserialize_with = "readable")]
+    stream_resolution: Option<u32>,
+    #[serde(deserialize_with = "readable")]
+    stream_encoder: Option<Encoder>,
+    #[serde(deserialize_with = "readable")]
+    stream_replay_dir: Option<String>,
+    #[serde(deserialize_with = "readable")]
+    stream_replay_autodelete: Option<bool>,
+    #[serde(deserialize_with = "readable")]
+    stream_replay_casual: Option<bool>,
+    #[serde(deserialize_with = "readable")]
+    stream_replay_delete_uploaded: Option<bool>,
+    #[serde(deserialize_with = "readable")]
+    stream_debug: Option<bool>,
+    #[serde(deserialize_with = "readable")]
+    stream_monitor_index: Option<u32>,
+    #[serde(deserialize_with = "readable")]
+    clock_offset_ms: Option<i64>,
+    #[serde(deserialize_with = "readable")]
+    clock_synced_at: Option<i64>,
+    #[serde(flatten)]
+    unknown: Map<String, Value>,
 }
 
-pub fn load_clock_offset(app: &AppHandle) -> Option<(i64, i64)> {
-    let store = app.store(STORE_PATH).ok()?;
-    let offset = store.get(CLOCK_OFFSET_KEY)?.as_i64()?;
-    let synced_at = store.get(CLOCK_SYNCED_AT_KEY)?.as_i64()?;
-    Some((offset, synced_at))
+fn readable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
-pub fn save_clock_offset(app: &AppHandle, offset_ms: i64, synced_at: i64) -> Result<(), String> {
-    let store = app.store(STORE_PATH).map_err(|e| e.to_string())?;
-    store.set(CLOCK_OFFSET_KEY, serde_json::Value::from(offset_ms));
-    store.set(CLOCK_SYNCED_AT_KEY, serde_json::Value::from(synced_at));
-    store.save().map_err(|e| e.to_string())?;
-    Ok(())
+pub fn first_state(folders: &Folders) -> State {
+    let file: SettingsFile = storage::read_json(&folders.settings()).unwrap_or_default();
+    from_file(file, folders)
 }
 
-pub fn save_monitor_index(app: &AppHandle, index: u32) -> Result<(), String> {
-    let store = app.store(STORE_PATH).map_err(|e| e.to_string())?;
-    store.set(STREAM_MONITOR_KEY, serde_json::Value::from(index));
-    store.save().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn load_stream_settings(app: &AppHandle) -> StoredStreamSettings {
-    let store = app.store(STORE_PATH).ok();
-    let get_u32 = |k: &str, d: u32| {
-        store
-            .as_ref()
-            .and_then(|s| s.get(k))
-            .and_then(|v| v.as_u64())
-            .map(|n| n as u32)
-            .unwrap_or(d)
+fn from_file(file: SettingsFile, folders: &Folders) -> State {
+    let default = Settings::default();
+    let settings = Settings {
+        shortcut: file.finish_hotkey.unwrap_or_default(),
+        bitrate_kbps: file.stream_bitrate_kbps.unwrap_or(default.bitrate_kbps),
+        framerate: file.stream_framerate.unwrap_or(default.framerate),
+        resolution: file.stream_resolution.unwrap_or(default.resolution),
+        encoder: file.stream_encoder,
+        replay_dir: file.stream_replay_dir.unwrap_or_default(),
+        replay_autodelete: file
+            .stream_replay_autodelete
+            .unwrap_or(default.replay_autodelete),
+        replay_casual: file.stream_replay_casual.unwrap_or(default.replay_casual),
+        replay_delete_uploaded: file
+            .stream_replay_delete_uploaded
+            .unwrap_or(default.replay_delete_uploaded),
+        debug_stream: file.stream_debug.unwrap_or(default.debug_stream),
     };
-    let encoder = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_ENCODER_KEY))
-        .and_then(|v| v.as_str().map(|s| s.to_string()))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_STREAM_ENCODER.to_string());
-    let replay_dir = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_REPLAY_DIR_KEY))
-        .and_then(|v| v.as_str().map(|s| s.to_string()))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_replay_dir(app));
-    let replay_autodelete = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_REPLAY_AUTODELETE_KEY))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(DEFAULT_REPLAY_AUTODELETE);
-    let replay_casual = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_REPLAY_CASUAL_KEY))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(DEFAULT_REPLAY_CASUAL);
-    let replay_delete_uploaded = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_REPLAY_DELETE_UPLOADED_KEY))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(DEFAULT_REPLAY_DELETE_UPLOADED);
-    let debug_stream = store
-        .as_ref()
-        .and_then(|s| s.get(STREAM_DEBUG_KEY))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(DEFAULT_STREAM_DEBUG);
-    StoredStreamSettings {
-        monitor_index: get_u32(STREAM_MONITOR_KEY, 0),
-        bitrate_kbps: get_u32(STREAM_BITRATE_KEY, DEFAULT_STREAM_BITRATE_KBPS),
-        framerate: get_u32(STREAM_FRAMERATE_KEY, DEFAULT_STREAM_FRAMERATE),
-        resolution: get_u32(STREAM_RESOLUTION_KEY, DEFAULT_STREAM_RESOLUTION),
-        encoder,
-        replay_dir,
-        replay_autodelete,
-        replay_casual,
-        replay_delete_uploaded,
-        debug_stream,
+    let clock = match (file.clock_offset_ms, file.clock_synced_at) {
+        (Some(offset_ms), Some(measured_at_ms)) => Clock::new(offset_ms, Some(measured_at_ms)),
+        _ => Clock::default(),
+    };
+    State {
+        settings: settings.fill_empty(folders),
+        source: CaptureSource::Monitor {
+            index: file.stream_monitor_index.unwrap_or(0),
+        },
+        clock,
+        ..State::default()
     }
 }
 
-pub fn save_stream_settings(app: &AppHandle, s: &StoredStreamSettings) -> Result<(), String> {
-    let store = app.store(STORE_PATH).map_err(|e| e.to_string())?;
-    store.set(STREAM_MONITOR_KEY, serde_json::Value::from(s.monitor_index));
-    store.set(STREAM_BITRATE_KEY, serde_json::Value::from(s.bitrate_kbps));
-    store.set(STREAM_FRAMERATE_KEY, serde_json::Value::from(s.framerate));
-    store.set(STREAM_RESOLUTION_KEY, serde_json::Value::from(s.resolution));
-    store.set(
-        STREAM_ENCODER_KEY,
-        serde_json::Value::from(s.encoder.clone()),
-    );
-    store.set(
-        STREAM_REPLAY_DIR_KEY,
-        serde_json::Value::from(s.replay_dir.clone()),
-    );
-    store.set(
-        STREAM_REPLAY_AUTODELETE_KEY,
-        serde_json::Value::from(s.replay_autodelete),
-    );
-    store.set(
-        STREAM_REPLAY_CASUAL_KEY,
-        serde_json::Value::from(s.replay_casual),
-    );
-    store.set(
-        STREAM_REPLAY_DELETE_UPLOADED_KEY,
-        serde_json::Value::from(s.replay_delete_uploaded),
-    );
-    store.set(STREAM_DEBUG_KEY, serde_json::Value::from(s.debug_stream));
-    store.save().map_err(|e| e.to_string())?;
+fn to_file(state: &State, file: &mut SettingsFile) {
+    let settings = state.settings.clone();
+    file.finish_hotkey = Some(settings.shortcut);
+    file.stream_bitrate_kbps = Some(settings.bitrate_kbps);
+    file.stream_framerate = Some(settings.framerate);
+    file.stream_resolution = Some(settings.resolution);
+    file.stream_encoder = settings.encoder;
+    file.stream_replay_dir = Some(settings.replay_dir);
+    file.stream_replay_autodelete = Some(settings.replay_autodelete);
+    file.stream_replay_casual = Some(settings.replay_casual);
+    file.stream_replay_delete_uploaded = Some(settings.replay_delete_uploaded);
+    file.stream_debug = Some(settings.debug_stream);
+    if let CaptureSource::Monitor { index } = state.source {
+        file.stream_monitor_index = Some(index);
+    }
+    if let Some(measured_at_ms) = state.clock.measured_at_ms {
+        file.clock_offset_ms = Some(state.clock.offset_ms);
+        file.clock_synced_at = Some(measured_at_ms);
+    }
+}
+
+pub fn set(app: &AppHandle, settings: Settings) -> Result<(), String> {
+    let settings = settings.fill_empty(&app.state::<Folders>());
+    Shortcut::from_str(&settings.shortcut).map_err(|e| e.to_string())?;
+    change(app, |state| state.settings = settings);
+    save(app);
     Ok(())
+}
+
+pub fn save(app: &AppHandle) {
+    if let Err(e) = write_file(app) {
+        error!("settings not saved: {e}");
+    }
+}
+
+fn write_file(app: &AppHandle) -> io::Result<()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _turn = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = app.state::<Folders>().settings();
+    let mut file = storage::read_json(&path).unwrap_or_default();
+    read(app, |state| to_file(state, &mut file));
+    storage::write_json(&path, &file)
 }

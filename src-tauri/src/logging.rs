@@ -1,140 +1,141 @@
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::fmt::{Arguments, Display};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LogCat {
-    Ws,
-    LiveSplit,
-    Wasm,
-    Autosplit,
-    Api,
-    Auth,
-    Stream,
-    Counter,
-    Lifecycle,
-}
+use chrono::Local;
 
-const ALL: [LogCat; 9] = [
-    LogCat::Ws,
-    LogCat::LiveSplit,
-    LogCat::Wasm,
-    LogCat::Autosplit,
-    LogCat::Api,
-    LogCat::Auth,
-    LogCat::Stream,
-    LogCat::Counter,
-    LogCat::Lifecycle,
-];
+use crate::storage::Folders;
 
-impl LogCat {
-    fn key(self) -> &'static str {
-        match self {
-            LogCat::Ws => "ws",
-            LogCat::LiveSplit => "livesplit",
-            LogCat::Wasm => "wasm",
-            LogCat::Autosplit => "autosplit",
-            LogCat::Api => "api",
-            LogCat::Auth => "auth",
-            LogCat::Stream => "stream",
-            LogCat::Counter => "counter",
-            LogCat::Lifecycle => "lifecycle",
-        }
-    }
-}
+const FILE: &str = "speedrace.log";
+const OLD_FILE: &str = "speedrace.log.old";
+const LARGEST_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const REPORT_LINES: usize = 1500;
 
-fn compute() -> [bool; ALL.len()] {
-    let mut on = [false; ALL.len()];
-    match std::env::var("SPEEDRACE_LOG") {
-        Ok(spec) => {
-            for token in spec.split(',') {
-                match token.trim().to_ascii_lowercase().as_str() {
-                    "" => {}
-                    "all" | "*" => on = [true; ALL.len()],
-                    "none" | "off" => on = [false; ALL.len()],
-                    other => {
-                        if let Some(c) = ALL.iter().find(|c| c.key() == other) {
-                            on[*c as usize] = true;
-                        }
-                    }
-                }
-            }
-        }
-        Err(_) => {
-            if cfg!(debug_assertions) {
-                on = [true; ALL.len()];
-            }
-        }
-    }
-    if std::env::var("WS_DEBUG").unwrap_or_default() == "true" {
-        on[LogCat::Ws as usize] = true;
-    }
-    on
-}
+static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
-pub fn enabled(cat: LogCat) -> bool {
-    static FILTER: OnceLock<[bool; ALL.len()]> = OnceLock::new();
-    FILTER.get_or_init(compute)[cat as usize]
-}
-
-const BUFFER_CAP: usize = 1500;
-
-fn buffer() -> &'static Mutex<VecDeque<String>> {
-    static BUFFER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
-    BUFFER.get_or_init(|| Mutex::new(VecDeque::with_capacity(BUFFER_CAP)))
-}
-
-pub fn redact(line: &str) -> String {
-    const URL_END: [char; 6] = [' ', '\t', '\n', '\'', '"', ')'];
-
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
-        out.push_str(&rest[..pos]);
-        let scheme_len = if rest[pos..].starts_with("https://") {
-            8
-        } else {
-            7
-        };
-        let after_scheme = &rest[pos + scheme_len..];
-        let url_len = after_scheme.find(URL_END).unwrap_or(after_scheme.len());
-        let url_rest = &after_scheme[..url_len];
-        let host_len = url_rest.find('/').unwrap_or(url_rest.len());
-
-        out.push_str(&rest[pos..pos + scheme_len]);
-        out.push_str(&url_rest[..host_len]);
-        if host_len < url_rest.len() {
-            out.push_str("/...");
-        }
-        rest = &after_scheme[url_len..];
-    }
-    out.push_str(rest);
-    out
-}
-
-pub fn record(cat: LogCat, args: std::fmt::Arguments) {
-    let now = chrono::Local::now().format("%H:%M:%S%.3f");
-    let line = redact(&format!("{now} [{}] {args}", cat.key()));
-    if enabled(cat) {
-        eprintln!("{line}");
-    }
-    if let Ok(mut b) = buffer().lock() {
-        b.push_back(line);
-        while b.len() > BUFFER_CAP {
-            b.pop_front();
-        }
-    }
-}
-
-pub fn snapshot() -> Vec<String> {
-    buffer()
-        .lock()
-        .map(|b| b.iter().cloned().collect())
-        .unwrap_or_default()
-}
-
-macro_rules! mlog {
-    ($cat:expr, $($arg:tt)*) => {
-        $crate::logging::record($cat, format_args!($($arg)*))
+macro_rules! error {
+    ($($message:tt)*) => {
+        $crate::logging::record("ERROR", module_path!(), format_args!($($message)*))
     };
 }
-pub(crate) use mlog;
+macro_rules! warn_ {
+    ($($message:tt)*) => {
+        $crate::logging::record("WARN", module_path!(), format_args!($($message)*))
+    };
+}
+macro_rules! info {
+    ($($message:tt)*) => {
+        $crate::logging::record("INFO", module_path!(), format_args!($($message)*))
+    };
+}
+pub(crate) use {error, info, warn_ as warn};
+
+struct Log {
+    folder: PathBuf,
+    home: String,
+    file: File,
+    bytes: u64,
+}
+
+impl Log {
+    fn open(folder: &Path, home: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join(FILE))?;
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            home: home.to_string_lossy().into_owned(),
+            bytes: file.metadata()?.len(),
+            file,
+        })
+    }
+
+    fn write(&mut self, line: &str) -> io::Result<()> {
+        if self.bytes >= LARGEST_FILE_BYTES {
+            fs::rename(self.folder.join(FILE), self.folder.join(OLD_FILE))?;
+            *self = Self::open(&self.folder, Path::new(&self.home))?;
+        }
+        let line = format!("{}\n", redact(line, &self.home));
+        self.file.write_all(line.as_bytes())?;
+        self.bytes += line.len() as u64;
+        Ok(())
+    }
+}
+
+fn lock() -> MutexGuard<'static, Option<Log>> {
+    LOG.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn start(folders: &Folders, version: &str) {
+    match Log::open(&folders.logs, &folders.home) {
+        Ok(log) => *lock() = Some(log),
+        Err(e) => eprintln!("no log file: {e}"),
+    }
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        error!("{panic}");
+        print(panic);
+    }));
+    let system = std::env::consts::OS;
+    info!("Speedrace {version} started on {system}");
+}
+
+pub fn record(level: &str, module: &str, message: Arguments) {
+    let line = line(
+        &Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+        level,
+        module,
+        message,
+    );
+    if cfg!(debug_assertions) {
+        eprintln!("{line}");
+    }
+    if let Some(log) = &mut *lock() {
+        if let Err(e) = log.write(&line) {
+            eprintln!("log line not written: {e}");
+        }
+    }
+}
+
+fn line(date: &impl Display, level: &str, module: &str, message: Arguments) -> String {
+    let module = module.split_once("::").map_or(module, |(_, module)| module);
+    format!("{date} {level} {module}: {message}")
+}
+
+pub fn redact(text: &str, home: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(scheme) = rest.find("://") {
+        let (before, after) = rest.split_at(scheme + 3);
+        out.push_str(before);
+        let end = after
+            .find(|c: char| c.is_whitespace() || "'\"()<>,".contains(c))
+            .unwrap_or(after.len());
+        let host = after[..end].find(['/', '?', '#']).unwrap_or(end);
+        out.push_str(&after[..host]);
+        if host < end {
+            out.push_str("/...");
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    if home.is_empty() {
+        return out;
+    }
+    out.replace(&home.replace('\\', "\\\\"), "~")
+        .replace(home, "~")
+        .replace(&home.replace('\\', "/"), "~")
+        .replace(&home.replace('\\', "/").replace(':', "\\:"), "~")
+}
+
+pub fn last_lines(folders: &Folders) -> String {
+    let read = |file| fs::read(folders.logs.join(file)).unwrap_or_default();
+    let bytes = [read(OLD_FILE), read(FILE)].concat();
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(REPORT_LINES)..].join("\n")
+}

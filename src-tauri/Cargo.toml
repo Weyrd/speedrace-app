@@ -2,7 +2,6 @@
 name = "speedrace-app"
 version = "0.1.0"
 description = "Speedrace - Tauri desktop client"
-authors = ["you"]
 edition = "2021"
 
 [lib]
@@ -16,11 +15,11 @@ tauri-build = { version = "2.6.2", features = [] }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
-tauri-plugin-store = "2"
 tauri-plugin-dialog = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_urlencoded = "0.7"
 url = "2"
 reqwest = { version = "0.13.3", features = ["json"] }
 
@@ -37,7 +36,7 @@ tokio = { version = "1", features = [
 tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 futures-util = "0.3"
 
-chrono = { version = "0.4", features = ["clock", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 base64 = "0.22.1"
 rand = "0.10.1"
 sha2 = "0.11.0"
@@ -47,7 +46,7 @@ tauri-plugin-process = "2"
 tauri-plugin-global-shortcut = "2"
 uuid = { version = "1", features = ["v4"] }
 livesplit-core = "0.13.0"
-livesplit-auto-splitting = { git = "https://github.com/LiveSplit/livesplit-core", branch = "master" }
+livesplit-auto-splitting = { git = "https://github.com/LiveSplit/livesplit-core", rev = "447403db330ae1bacda41bd19319077ea400d627" }
 
 [profile.dev]
 debug = 1
@@ -56,7 +55,6 @@ debug = 1
 debug = false
 
 [target.'cfg(windows)'.dependencies]
-# cpal stays windows-only: pulling it on Linux CI demands ALSA dev libs for code that's #[cfg(windows)] anyway
 cpal = "0.18"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
