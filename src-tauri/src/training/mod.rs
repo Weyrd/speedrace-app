@@ -1,295 +1,322 @@
-mod livesplit;
-pub mod messages;
-mod session;
-pub mod upload;
-mod wasm;
+pub mod attempt;
+pub mod send;
 
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
-use std::time::Duration;
+use std::time::Instant;
 
-use tauri::{AppHandle, Emitter};
-use tokio::sync::Notify;
+use serde::Serialize;
+use tauri::AppHandle;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::task::JoinSet;
 
-use crate::api::autosplitter::fetch_game_autosplitter;
-use crate::api::category_split::fetch_split_resource_lss;
-use crate::api::client::PostOutcome;
-use crate::api::training::{fetch_current_session, post_end};
-use crate::commands::settings_commands::{register_finish_hotkey, unregister_finish_hotkey};
-use crate::config;
-use crate::events::{SPLIT_LOADED, TRAINING_STATE};
-use crate::logging::{mlog, LogCat};
-use crate::models::AppState;
-use crate::state::{GlobalState, LockGlobalState, SharedState};
+use crate::clock::Clock;
+use crate::logging::{error, info};
+use crate::server::http::retry;
+use crate::server::split_files::{self, SplitFiles};
+use crate::splits::{run::Run, Engine, Source, SourceState, Update};
+use crate::state::{change, read, Activity};
+use attempt::{Attempt, LiveTraining, SavedAttempt, TrainingSetup};
 
-use messages::{Source, TrainingSetup, TrainingView};
-use session::Session;
-use upload::{save, saved_attempts, send_attempts, SavedAttempt};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingStatus {
+    Loading,
+    Ready,
+    NoSource,
+}
 
-#[derive(Default)]
 pub struct Training {
-    session: Option<Session>,
-    ended_session_id: Option<String>,
-    sending: bool,
-    pending_count: usize,
-    pub changed: Arc<Notify>,
+    pub setup: TrainingSetup,
+    pub segments: Vec<String>,
+    pub loading: bool,
+    pub engine: Option<Engine>,
+    pub sources: [SourceState; 2],
+    pub attempt: Option<Attempt>,
+    pub next_number: u32,
+    save: UnboundedSender<SavedAttempt>,
+    pub tasks: JoinSet<()>,
 }
 
-fn first_backoff() -> Duration {
-    Duration::from_secs(config::WS_RECONNECT_BASE_SECS)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TrainingView {
+    pub session_id: String,
+    pub game_name: String,
+    pub category_name: Vec<String>,
+    pub status: TrainingStatus,
+    pub source: Option<Source>,
+    pub segments: Vec<String>,
+    pub attempt_number: u32,
+    pub attempt: Option<AttemptView>,
+    pub pending_count: usize,
 }
 
-async fn wait(backoff: &mut Duration) {
-    tokio::time::sleep(*backoff).await;
-    *backoff = (*backoff * 2).min(Duration::from_secs(config::WS_RECONNECT_MAX_SECS));
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AttemptView {
+    pub started_at_ms: i64,
+    pub splits: Vec<Option<u64>>,
+    pub finished: bool,
 }
 
-pub fn is_active(state: &SharedState) -> bool {
-    state.lock_state().training.session.is_some()
-}
-
-pub fn view(g: &GlobalState) -> Option<TrainingView> {
-    let session = g.training.session.as_ref()?;
-    Some(session.view(g.training.pending_count))
-}
-
-pub fn frame(state: &SharedState) -> Option<String> {
-    let guard = state.lock_state();
-    serde_json::to_string(&guard.training.session.as_ref()?.frame()).ok()
-}
-
-fn publish(app: &AppHandle, state: &SharedState) {
-    let current = {
-        let guard = state.lock_state();
-        guard.training.changed.notify_one();
-        view(&guard)
-    };
-    let _ = app.emit(TRAINING_STATE, current);
-}
-
-fn with_session<R>(
-    g: &mut GlobalState,
-    cancel: &AtomicBool,
-    f: impl FnOnce(&mut Session, i64) -> R,
-) -> Option<R> {
-    if cancel.load(Ordering::SeqCst) {
-        return None;
-    }
-    let server_now_ms = g.server_now_ms();
-    g.training.session.as_mut().map(|s| f(s, server_now_ms))
-}
-
-fn change(
-    app: &AppHandle,
-    state: &SharedState,
-    cancel: &AtomicBool,
-    f: impl FnOnce(&mut Session, i64) -> bool,
-) {
-    if with_session(&mut state.lock_state(), cancel, f) == Some(true) {
-        publish(app, state);
-    }
-}
-
-fn play(
-    app: &AppHandle,
-    state: &SharedState,
-    cancel: &AtomicBool,
-    f: impl FnOnce(&mut Session, i64) -> bool,
-) {
-    let mut has_ended = false;
-    change(app, state, cancel, |session, server_now_ms| {
-        let has_changed = f(session, server_now_ms);
-        if has_changed {
-            save_attempt(app, session);
-            has_ended = session.running().is_none();
+impl Training {
+    pub fn new(
+        setup: TrainingSetup,
+        next_number: u32,
+        save: UnboundedSender<SavedAttempt>,
+    ) -> Self {
+        Self {
+            setup,
+            segments: Vec::new(),
+            loading: true,
+            engine: None,
+            sources: SourceState::both(0),
+            attempt: None,
+            next_number,
+            save,
+            tasks: JoinSet::new(),
         }
-        has_changed
-    });
-    if has_ended {
-        send_attempts(app, state);
     }
-}
 
-fn save_attempt(app: &AppHandle, session: &Session) {
-    if let Some(attempt) = &session.attempt {
-        let saved = SavedAttempt {
-            session_id: session.setup.session_id.clone(),
-            attempt: attempt.body(),
+    pub fn source(&self) -> Option<Source> {
+        let running = self.attempt.as_ref().filter(|attempt| attempt.is_running());
+        running.map(|attempt| attempt.source).or_else(|| {
+            [Source::Autosplitter, Source::LiveSplit]
+                .into_iter()
+                .find(|source| self.sources[*source as usize].connected)
+        })
+    }
+
+    pub fn status(&self) -> TrainingStatus {
+        if self.loading {
+            TrainingStatus::Loading
+        } else if self.source().is_some()
+            || self.engine.as_ref().is_some_and(Engine::has_autosplitter)
+        {
+            TrainingStatus::Ready
+        } else {
+            TrainingStatus::NoSource
+        }
+    }
+
+    pub fn view(&self, clock: &Clock, pending_count: usize) -> TrainingView {
+        let attempt = self.shown_attempt();
+        TrainingView {
+            session_id: self.setup.session_id.clone(),
+            game_name: self.setup.game.name.clone(),
+            category_name: self.setup.category_path.clone(),
+            status: self.status(),
+            source: self.source(),
+            segments: self.segments.clone(),
+            attempt_number: attempt.map_or(self.next_number, |attempt| attempt.number),
+            attempt: attempt.and_then(|attempt| {
+                Some(AttemptView {
+                    started_at_ms: clock.local_ms(attempt.run.start?.at),
+                    splits: attempt.split_times(),
+                    finished: !attempt.is_running(),
+                })
+            }),
+            pending_count,
+        }
+    }
+
+    fn shown_attempt(&self) -> Option<&Attempt> {
+        self.attempt.as_ref().filter(|attempt| !attempt.reset)
+    }
+
+    pub fn live(&self) -> LiveTraining {
+        LiveTraining {
+            session_id: self.setup.session_id.clone(),
+            status: self.status(),
+            source: self.source(),
+            attempt: self.shown_attempt().map(Attempt::live),
+        }
+    }
+
+    fn use_splits(&mut self, segments: Vec<String>, engine: Engine) {
+        self.sources = SourceState::both(segments.len());
+        self.segments = segments;
+        self.engine = Some(engine);
+        self.loading = false;
+    }
+
+    pub fn on_update(&mut self, clock: &Clock, now: Instant, source: Source, update: Update) {
+        let state = &mut self.sources[source as usize];
+        match update {
+            Update::Connection { connected, .. } => state.connected = connected,
+            Update::SplitNames { matching } => state.names_match = matching,
+            Update::Run(run) => {
+                state.run = run.clone();
+                self.follow_run(clock, now, source, run);
+            }
+            Update::Counter {
+                name, value, at, ..
+            } => self.count(now, source, name, value, at),
+        }
+    }
+
+    fn follow_run(&mut self, clock: &Clock, now: Instant, source: Source, run: Run) {
+        if let Some(attempt) = self.attempt.as_mut().filter(|a| a.source == source) {
+            if attempt.run.number != run.number || run.start.is_none() {
+                self.reset(now);
+            } else if !attempt.reset {
+                if !run.splits.is_empty() {
+                    self.next_number = attempt.number + 1;
+                }
+                let has_moved = attempt.run.splits != run.splits;
+                attempt.run = run;
+                if has_moved {
+                    self.save(now);
+                }
+                return;
+            }
+        }
+        if self.can_begin(source, &run) {
+            self.attempt = run.start.map(|start| Attempt {
+                id: uuid::Uuid::new_v4().to_string(),
+                number: self.next_number,
+                source,
+                started_at_ms: clock.server_ms(start.at),
+                run,
+                counters: Vec::new(),
+                reset: false,
+            });
+            self.save(now);
+        }
+    }
+
+    fn can_begin(&self, source: Source, run: &Run) -> bool {
+        let is_same_run = |attempt: &Attempt| {
+            attempt.is_running() || (attempt.source, attempt.run.number) == (source, run.number)
         };
-        save(app, &session.user_id, &saved);
+        run.start.is_some()
+            && run.splits.is_empty()
+            && !self.attempt.as_ref().is_some_and(is_same_run)
+            && (source == Source::Autosplitter
+                || !self.sources[Source::Autosplitter as usize].connected)
+    }
+
+    fn count(&mut self, now: Instant, source: Source, name: String, value: i64, at: Instant) {
+        let attempt = self.attempt.as_mut();
+        let attempt = attempt.filter(|a| a.is_running() && a.source == source);
+        let (Some(attempt), Ok(value)) = (attempt, i32::try_from(value)) else {
+            return;
+        };
+        if attempt.count(name, value, at) {
+            self.save(now);
+        }
+    }
+
+    fn reset(&mut self, now: Instant) -> Option<Source> {
+        let attempt = self.attempt.as_mut().filter(|a| a.is_running())?;
+        attempt.reset = true;
+        let source = attempt.source;
+        self.save(now);
+        Some(source)
+    }
+
+    fn save(&self, now: Instant) {
+        if let Some(attempt) = &self.attempt {
+            let _ = self.save.send(SavedAttempt {
+                session_id: self.setup.session_id.clone(),
+                attempt: attempt.body(now),
+            });
+        }
     }
 }
 
-pub async fn on_connected(app: &AppHandle, state: &SharedState) {
-    state.lock_state().training.changed.notify_one();
-    send_attempts(app, state);
-    match fetch_current_session(app).await {
-        Some(Some(setup)) => enter(app, state, setup),
-        Some(None) => leave(app, state),
-        None => {}
+impl Drop for Training {
+    fn drop(&mut self) {
+        self.reset(Instant::now());
     }
 }
 
-pub fn on_closed(app: &AppHandle, state: &SharedState, session_id: &str) {
-    if is_current(state, session_id) {
-        leave(app, state);
-    }
-}
-
-fn is_current(state: &SharedState, session_id: &str) -> bool {
-    let guard = state.lock_state();
-    let session = guard.training.session.as_ref();
-    session.is_some_and(|s| s.setup.session_id == session_id)
-}
-
-pub fn enter(app: &AppHandle, state: &SharedState, setup: TrainingSetup) {
-    if is_current(state, &setup.session_id) {
+pub fn enter(app: &AppHandle, setup: TrainingSetup) {
+    let user = read(app, |state| Some(state.account.as_ref()?.user.id.clone()));
+    let Some(user_id) = user else {
         return;
-    }
-    leave(app, state);
-    let cancel = {
-        let mut guard = state.lock_state();
-        let is_free = matches!(guard.app_state, AppState::Idle | AppState::Finished);
-        let has_ended = guard.training.ended_session_id.as_ref() == Some(&setup.session_id);
-        let Some(user_id) = guard.user.as_ref().map(|u| u.id.clone()) else {
+    };
+    let next_number = send::next_number(app, &user_id, &setup);
+    let runtime = tauri::async_runtime::handle();
+    change(app, |state| {
+        let Some(account) = state.account.as_ref().filter(|a| a.user.id == user_id) else {
             return;
         };
-        if !is_free || has_ended {
+        let is_free = match &state.activity {
+            Activity::Nothing | Activity::Result(_) => true,
+            Activity::Training(current) => current.setup.session_id != setup.session_id,
+            Activity::Race(_) => false,
+        };
+        if !is_free || state.ended_training_id.as_ref() == Some(&setup.session_id) {
             return;
         }
-        mlog!(
-            LogCat::Lifecycle,
-            "[training] entering session {} ({})",
-            setup.session_id,
-            setup.game.name
-        );
-        let next_number = saved_attempts(app, &user_id)
-            .iter()
-            .filter(|(_, saved)| {
-                saved.session_id == setup.session_id && !saved.attempt.splits.is_empty()
-            })
-            .map(|(_, saved)| saved.attempt.attempt_number + 1)
-            .fold(setup.next_attempt_number, u32::max);
-        let session = Session::new(setup.clone(), user_id, next_number);
-        let cancel = Arc::clone(&session.cancel);
-        guard.training.session = Some(session);
-        guard.app_state = AppState::Training;
-        guard.lobby = None;
-        guard.race_start_at = None;
-        guard.split_run = None;
-        cancel
-    };
-    publish(app, state);
-    log_hotkey(register_finish_hotkey(app.clone()));
-    let app = app.clone();
-    let state = state.clone();
-    tauri::async_runtime::spawn(async move {
-        load_resources(&app, &state, &cancel, &setup).await;
-        livesplit::supervise(&app, &state, &cancel).await;
+        info!("training {} begins", setup.session_id);
+        let mut training = Training::new(setup.clone(), next_number, account.attempts.clone());
+        training
+            .tasks
+            .spawn_on(load(app.clone(), setup), runtime.inner());
+        state.activity = Activity::Training(Box::new(training));
     });
 }
 
-fn log_hotkey(result: Result<(), String>) {
-    if let Err(e) = result {
-        mlog!(LogCat::Lifecycle, "[training] shortcut: {e}");
+async fn load(app: AppHandle, setup: TrainingSetup) {
+    match split_files::load(&app, &setup.wanted_splits()).await {
+        Some(files) => play(app, setup.session_id, files).await,
+        None => error!("no splits for the training {}", setup.session_id),
     }
 }
 
-async fn load_resources(
-    app: &AppHandle,
-    state: &SharedState,
-    cancel: &Arc<AtomicBool>,
-    setup: &TrainingSetup,
-) {
-    let mut backoff = first_backoff();
-    let run = loop {
-        if cancel.load(Ordering::SeqCst) {
-            return;
+async fn play(app: AppHandle, session_id: String, files: SplitFiles) {
+    let (sender, mut updates) = unbounded_channel();
+    let engine = Engine::start(&files, false, sender);
+    change(&app, |state| {
+        if let Some(training) = state.activity.training(&session_id) {
+            training.use_splits(files.segments, engine);
         }
-        if let Some(run) = fetch_run(app, setup).await {
-            break run;
-        }
-        wait(&mut backoff).await;
-    };
-    let settings_xml = run.auto_splitter_settings().to_string();
-    {
-        let mut guard = state.lock_state();
-        if with_session(&mut guard, cancel, |s, _| s.segments = run.len()).is_none() {
-            return;
-        }
-        guard.split_run = Some(run);
+    });
+    while let Some((source, update)) = updates.recv().await {
+        change(&app, |state| {
+            if let Some(training) = state.activity.training(&session_id) {
+                training.on_update(&state.clock, Instant::now(), source, update);
+            }
+        });
     }
-    let _ = app.emit(SPLIT_LOADED, ());
+}
 
-    let game_id = &setup.game.game_id;
-    let wasm = fetch_game_autosplitter(app, game_id, setup.autosplitter_updated_at_ms).await;
-    let has_autosplitter =
-        wasm.is_some_and(|wasm| wasm::start(app, state, cancel, &wasm, &settings_xml));
-    change(app, state, cancel, |session, _| {
-        session.has_autosplitter = has_autosplitter;
-        session.loading = false;
-        true
+pub fn closed(app: &AppHandle, session_id: &str) {
+    change(app, |state| {
+        if state.activity.training(session_id).is_some() {
+            info!("training {session_id} closed by the back");
+            state.activity = Activity::Nothing;
+        }
     });
 }
 
-async fn fetch_run(app: &AppHandle, setup: &TrainingSetup) -> Option<livesplit_core::Run> {
-    let updated_at = Some(setup.split_resource_updated_at_ms);
-    let lss = fetch_split_resource_lss(app, &setup.category_split_id, updated_at).await?;
-    livesplit_core::run::parser::composite::parse(lss.as_bytes(), None)
-        .map(|parsed| parsed.run)
-        .map_err(|e| mlog!(LogCat::Autosplit, "[training] splits parse error: {e}"))
-        .ok()
-}
-
-pub fn leave(app: &AppHandle, state: &SharedState) {
-    {
-        let mut guard = state.lock_state();
-        let Some(mut session) = guard.training.session.take() else {
+pub fn reset_attempt(app: &AppHandle) {
+    change(app, |state| {
+        let Activity::Training(training) = &mut state.activity else {
             return;
         };
-        session.cancel.store(true, Ordering::SeqCst);
-        if session.reset() {
-            save_attempt(app, &session);
+        if let (Some(source), Some(engine)) = (training.reset(Instant::now()), &training.engine) {
+            engine.reset(source);
         }
-        guard.split_run = None;
-        if guard.app_state == AppState::Training {
-            guard.app_state = AppState::Idle;
-        }
-    }
-    log_hotkey(unregister_finish_hotkey(app.clone()));
-    publish(app, state);
-    send_attempts(app, state);
+    });
 }
 
-pub fn end_by_player(app: &AppHandle, state: &SharedState) {
-    let session_id = {
-        let mut guard = state.lock_state();
-        let Some(session) = &guard.training.session else {
+pub fn end(app: &AppHandle) {
+    let runtime = tauri::async_runtime::handle();
+    change(app, |state| {
+        let Activity::Training(training) = &state.activity else {
             return;
         };
-        let session_id = session.setup.session_id.clone();
-        guard.training.ended_session_id = Some(session_id.clone());
-        session_id
-    };
-    leave(app, state);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut backoff = first_backoff();
-        while matches!(post_end(&app, &session_id).await, PostOutcome::Transient) {
-            wait(&mut backoff).await;
+        let session_id = training.setup.session_id.clone();
+        info!("training {session_id} ended by the player");
+        state.activity = Activity::Nothing;
+        state.ended_training_id = Some(session_id.clone());
+        if let Some(account) = &mut state.account {
+            let end = keep_ending(app.clone(), session_id);
+            account.tasks.spawn_on(end, runtime.inner());
         }
     });
 }
 
-pub fn reset_by_player(app: &AppHandle, state: &SharedState) {
-    let cancel = match &state.lock_state().training.session {
-        Some(session) => Arc::clone(&session.cancel),
-        None => return,
-    };
-    play(app, state, &cancel, |session, _| {
-        session.livesplit_reset = session.running_splits(Source::Livesplit).is_some();
-        session.reset()
-    });
+async fn keep_ending(app: AppHandle, session_id: String) {
+    let _ = retry(|| send::end_session(&app, &session_id)).await;
 }
