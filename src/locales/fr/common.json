@@ -1,11 +1,7 @@
 {
   "brand": "Speedrace",
-  "tagline": "Transforme tes runs solo en race.",
   "cancel": "Annuler",
   "stop": "Arrêter",
   "got_it": "Compris",
-  "not_logged": "Non connecté",
-  "ws_connected": "Connecté",
-  "ws_connecting": "Connexion...",
-  "ws_disconnected": "Déconnecté"
+  "not_logged": "Non connecté"
 }

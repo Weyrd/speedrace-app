@@ -1,9 +1,7 @@
 {
   "login": {
     "connect": "Se connecter au web",
-    "connecting": "Connexion... (cliquez pour réessayer)",
-    "disconnect": "Déconnexion",
-    "opens_web": "Ouvre speedrace.run dans le navigateur"
+    "connecting": "Connexion... (cliquez pour réessayer)"
   },
   "idle": {
     "title": "En attente",
@@ -33,7 +31,6 @@
     "publish": "Publier",
     "publishing": "Publication...",
     "error_start": "Impossible de démarrer le stream.",
-    "error_monitors": "Impossible de lister les écrans.",
     "stream_active": "Stream actif",
     "stream_lost": "Stream perdu",
     "reconnecting": "Reconnexion...",
@@ -43,7 +40,6 @@
     "waiting_host": "En attente que l'hôte\nlance la race..."
   },
   "race": {
-    "stop_forfeit": "Arrêter / Forfait",
     "finish": "Terminer",
     "forfeit": "Forfait",
     "finished_title": "Course terminée",

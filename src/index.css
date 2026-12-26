@@ -124,26 +124,6 @@
   }
 }
 
-@utility bg-accent-dim {
-  background-color: --alpha(var(--color-accent) / 15%);
-}
-
-@utility border-accent-dim {
-  border-color: --alpha(var(--color-accent) / 40%);
-}
-
-@utility bg-red-dim {
-  background-color: --alpha(var(--color-red) / 8%);
-}
-
 @utility border-red-dim {
   border-color: --alpha(var(--color-red) / 25%);
-}
-
-@utility bg-green-dim {
-  background-color: --alpha(var(--color-green) / 10%);
-}
-
-@utility border-green-dim {
-  border-color: --alpha(var(--color-green) / 30%);
 }

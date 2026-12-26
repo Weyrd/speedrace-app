@@ -10,7 +10,7 @@ import enApp from "../locales/en/app.json";
 import enSettings from "../locales/en/settings.json";
 import enStreamErrors from "../locales/en/streamErrors.json";
 
-i18n.use(initReactI18next).init({
+void i18n.use(initReactI18next).init({
   resources: {
     fr: {
       common: frCommon,
@@ -31,5 +31,3 @@ i18n.use(initReactI18next).init({
   ns: ["common", "app", "settings", "streamErrors"],
   interpolation: { escapeValue: false },
 });
-
-export default i18n;

@@ -1,7 +1,5 @@
-import * as React from "react";
-import { cva } from "class-variance-authority";
-import { Slot } from "radix-ui";
-import type { VariantProps } from "class-variance-authority";
+import type { ComponentProps } from "react";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
 const buttonVariants = cva(
@@ -20,8 +18,6 @@ const buttonVariants = cva(
           "border border-border text-red bg-transparent hover:border-red/60",
         finish: "bg-green text-white font-semibold hover:bg-green/90",
         forfeit: "bg-red/10 text-red font-semibold hover:bg-red/20",
-        start:
-          "text-accent border border-accent-dim bg-transparent hover:border-accent hover:bg-accent-dim",
       },
       size: {
         default: "px-4 py-2.5 text-xs",
@@ -38,24 +34,17 @@ const buttonVariants = cva(
   },
 );
 
-function Button({
+export function Button({
   className,
   variant,
   size,
-  asChild = false,
   ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & {
-    asChild?: boolean;
-  }) {
-  const Comp = asChild ? Slot.Root : "button";
+}: ComponentProps<"button"> & VariantProps<typeof buttonVariants>) {
   return (
-    <Comp
+    <button
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />
   );
 }
-
-export { Button, buttonVariants };

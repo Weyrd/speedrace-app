@@ -1,10 +1,10 @@
-export interface ParsedSegment {
+interface ParsedSegment {
   label: string;
   isSubsplit: boolean;
   sectionName?: string;
 }
 
-export function parseSegmentName(raw: string): ParsedSegment {
+function parseSegmentName(raw: string): ParsedSegment {
   const trimmed = raw.trim();
   const sectionMatch = trimmed.match(/^\{([^}]*)\}\s*(.*)$/);
   if (sectionMatch) {

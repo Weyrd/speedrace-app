@@ -71,38 +71,38 @@ async function decode(name: Sound): Promise<AudioBuffer> {
   return buf;
 }
 
-export async function primeCountdown(sounds: readonly Sound[]): Promise<void> {
+const COUNTDOWN = [
+  { sound: Sound.Countdown3, beforeMs: 3000 },
+  { sound: Sound.Countdown2, beforeMs: 2000 },
+  { sound: Sound.Countdown1, beforeMs: 1000 },
+  { sound: Sound.CountdownGo, beforeMs: 0 },
+] as const;
+
+export async function loadCountdown(): Promise<void> {
   await ctx()
     .resume()
     .catch(() => {});
-  await Promise.all(sounds.map((s) => decode(s).catch(() => {})));
+  await Promise.all(
+    COUNTDOWN.map(({ sound }) => decode(sound).catch(() => {})),
+  );
 }
 
-export function scheduleCountdown(
-  beeps: readonly { sound: Sound; atMs: number }[],
-): () => void {
+export function scheduleCountdown(startsAtMs: number): () => void {
   const c = ctx();
   void c.resume();
-  const anchorMs = Date.now();
-  const anchorCtx = c.currentTime;
+  const now = Date.now();
   const sources: AudioBufferSourceNode[] = [];
-  for (const b of beeps) {
-    const buf = bufferCache.get(b.sound);
-    if (!buf) continue;
-    const when = anchorCtx + Math.max(0, (b.atMs - anchorMs) / 1000);
+  for (const { sound, beforeMs } of COUNTDOWN) {
+    const waitMs = startsAtMs - beforeMs - now;
+    const buf = bufferCache.get(sound);
+    if (!buf || waitMs < 0) continue;
     const src = c.createBufferSource();
     src.buffer = buf;
     const gain = c.createGain();
     gain.gain.value = volume;
     src.connect(gain).connect(c.destination);
-    src.start(when);
+    src.start(c.currentTime + waitMs / 1000);
     sources.push(src);
   }
-  return () => {
-    for (const s of sources) {
-      try {
-        s.stop();
-      } catch {}
-    }
-  };
+  return () => sources.forEach((source) => source.stop());
 }
