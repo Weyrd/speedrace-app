@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
 import { Settings, ExternalLink, Clock, Loader2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -7,32 +9,21 @@ import { Tooltip } from "../../components/ui/Tooltip";
 import { measureClock } from "../../core/commands";
 import { secondClock, useNow } from "../../hooks/useNow";
 import { formatOffset } from "../../lib/formatTime";
+import { cn } from "../../lib/utils";
 import { webUrls } from "../../lib/webUrls";
-import {
-  ConnectionStatus,
-  ScreenName,
-  type AppView,
-  type Screen,
-} from "../../models/AppView";
+import { ScreenName, type AppView } from "../../models/AppView";
 import { SettingsPanel } from "../settings/SettingsPanel";
 
 const CLOCK_RESYNC_COOLDOWN_MS = 60_000;
 const CLOCK_OFFSET_BAD_MS = 250;
 
-const DOT_COLORS: Record<ConnectionStatus, string> = {
-  [ConnectionStatus.Connected]: "bg-green",
-  [ConnectionStatus.Connecting]: "bg-accent animate-pulse",
-  [ConnectionStatus.Disconnected]: "bg-red",
-};
-
-function webLinkUrl(screen: Screen): string | null {
-  if (screen.name === ScreenName.Race) return webUrls.lobby(screen.code);
-  if (screen.name === ScreenName.Training)
-    return webUrls.training(screen.session_id);
-  return null;
-}
-
-export function Header({ view }: { view: AppView }) {
+export function Header({
+  view,
+  actions,
+}: {
+  view: AppView;
+  actions?: ReactNode;
+}) {
   const { username, clock, screen, settings, encoders } = view;
   const { t: tCommon } = useTranslation("common");
   const { t: tApp } = useTranslation("app");
@@ -45,27 +36,43 @@ export function Header({ view }: { view: AppView }) {
   const onCooldown = remainingMs > 0;
   const isMeasured = clock.measured_at_ms !== null;
   const offset = formatOffset(clock.offset_ms);
+  const clockDisabled = clock.measuring || onCooldown;
   const clockBad =
     isMeasured && Math.abs(clock.offset_ms) > CLOCK_OFFSET_BAD_MS;
 
-  const connection =
-    username === null ? ConnectionStatus.Disconnected : view.connection;
-  const webUrl = webLinkUrl(screen);
-  const webLabel =
-    screen.name === ScreenName.Training
-      ? tApp("header.open_training")
-      : tApp("header.open_lobby");
+  const { data: version } = useQuery({
+    queryKey: ["app-version"],
+    queryFn: getVersion,
+    staleTime: Infinity,
+  });
+
+  const webLink =
+    screen.name === ScreenName.Race
+      ? { url: webUrls.lobby(screen.code), label: tApp("header.open_lobby") }
+      : screen.name === ScreenName.Training
+        ? {
+            url: webUrls.training(screen.session_id),
+            label: tApp("header.open_training"),
+          }
+        : null;
 
   return (
-    <div className="px-4 py-3 flex items-center justify-between">
-      <span className="flex items-center gap-1.5">
-        <span className={`w-2 h-2 rounded-full ${DOT_COLORS[connection]}`} />
-        <span className="text-xs font-mono tracking-wide text-muted">
-          {username ?? tCommon("not_logged")}
-        </span>
+    <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 bg-sdr-surface-darker px-5">
+      <span
+        className={cn(
+          "min-w-0 truncate text-sm font-semibold",
+          username ? "text-sdr-text-primary" : "text-sdr-text-muted",
+        )}
+      >
+        {username ?? tCommon("not_logged")}
       </span>
 
-      <span className="flex items-center gap-1">
+      <span className="text-xs text-sdr-text-subtle tabular-nums">
+        v{version}
+      </span>
+
+      <span className="flex shrink-0 items-center justify-end gap-1">
+        {actions}
         <Tooltip
           content={
             clock.measuring
@@ -85,26 +92,26 @@ export function Header({ view }: { view: AppView }) {
             variant="ghost"
             size="icon"
             onClick={() => void measureClock()}
-            disabled={clock.measuring || onCooldown}
+            disabled={clockDisabled}
             aria-label={tApp("header.clock_syncing")}
           >
             {clock.measuring ? (
-              <Loader2 size={14} className="animate-spin" />
+              <Loader2 className="size-4 animate-spin" />
             ) : (
-              <Clock size={14} className={clockBad ? "text-red" : undefined} />
+              <Clock className={cn("size-4", clockBad && "text-sdr-danger")} />
             )}
           </Button>
         </Tooltip>
 
-        {webUrl && (
-          <Tooltip content={webLabel} side="bottom">
+        {webLink && (
+          <Tooltip content={webLink.label} side="bottom">
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => void openUrl(webUrl)}
-              aria-label={webLabel}
+              onClick={() => void openUrl(webLink.url)}
+              aria-label={webLink.label}
             >
-              <ExternalLink size={14} />
+              <ExternalLink className="size-4" />
             </Button>
           </Tooltip>
         )}
@@ -114,18 +121,19 @@ export function Header({ view }: { view: AppView }) {
             variant="ghost"
             size="icon"
             onClick={() => setSettingsOpen(true)}
-            disabled={username === null}
             aria-label={tSettings("tooltip")}
           >
-            <Settings size={14} />
+            <Settings className="size-4" />
           </Button>
         </Tooltip>
       </span>
 
       {settingsOpen && (
         <SettingsPanel
+          username={username}
           settings={settings}
           encoders={encoders}
+          finishSent={screen.name === ScreenName.Race && screen.finish_sent}
           onClose={() => setSettingsOpen(false)}
         />
       )}

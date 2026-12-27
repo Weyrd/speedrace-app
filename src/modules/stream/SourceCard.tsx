@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
 
 export function SourceCard({
   selected,
@@ -15,21 +16,39 @@ export function SourceCard({
 }) {
   return (
     <Button
-      variant="outline"
+      variant="ghost"
       onClick={onSelect}
-      className={`flex w-full flex-col items-stretch gap-1 p-1.5 text-left whitespace-normal ${
-        selected ? "border-accent hover:border-accent" : ""
-      }`}
+      aria-pressed={selected}
+      className="group flex min-h-0 w-full min-w-0 flex-col items-stretch justify-start gap-2 p-0 text-left whitespace-normal hover:bg-transparent"
     >
-      <div className="bg-black rounded-sm aspect-video w-full shrink-0 overflow-hidden">
+      <div
+        className={cn(
+          "aspect-video w-full shrink-0 overflow-hidden rounded-sm bg-sdr-surface-darker",
+          selected
+            ? "ring-2 ring-sdr-accent"
+            : "group-hover:ring-2 group-hover:ring-sdr-edge",
+        )}
+      >
         {children}
       </div>
-      <span className="text-2xs tracking-wide text-text truncate">{label}</span>
-      {sub && (
-        <span className="text-2xs tracking-wide text-dim truncate -mt-1">
-          {sub}
+      <span className="flex min-w-0 flex-col">
+        <span
+          title={label}
+          className={cn(
+            "truncate text-sm",
+            selected
+              ? "font-semibold text-sdr-text-primary"
+              : "font-medium text-sdr-text-muted group-hover:text-sdr-text-primary",
+          )}
+        >
+          {label}
         </span>
-      )}
+        {sub && (
+          <span className="truncate text-xs font-medium text-sdr-text-subtle">
+            {sub}
+          </span>
+        )}
+      </span>
     </Button>
   );
 }

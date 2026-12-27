@@ -1,6 +1,8 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
+import { getStoredLanguage, Language } from "../lib/language";
+
 import frCommon from "../locales/fr/common.json";
 import frApp from "../locales/fr/app.json";
 import frSettings from "../locales/fr/settings.json";
@@ -25,8 +27,8 @@ void i18n.use(initReactI18next).init({
       streamErrors: enStreamErrors,
     },
   },
-  lng: "en",
-  fallbackLng: "en",
+  lng: getStoredLanguage(),
+  fallbackLng: Language.En,
   defaultNS: "common",
   ns: ["common", "app", "settings", "streamErrors"],
   interpolation: { escapeValue: false },

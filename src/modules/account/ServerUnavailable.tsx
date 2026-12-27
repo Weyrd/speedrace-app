@@ -1,27 +1,27 @@
 import { useTranslation } from "react-i18next";
 import { RefreshCw, ServerOff } from "lucide-react";
-import { MessageScreen } from "../../components/MessageScreen";
+import { MessageScreen, MessageTone } from "../../components/MessageScreen";
 import { Button } from "../../components/ui/button";
 import { retryConnection } from "../../core/commands";
+import { cn } from "../../lib/utils";
 
 export function ServerUnavailable({ retrying }: { retrying: boolean }) {
   const { t } = useTranslation("app");
   return (
     <MessageScreen
-      icon={<ServerOff size={40} className="text-dim" />}
+      icon={ServerOff}
+      tone={MessageTone.Danger}
       title={t("server_unavailable.title")}
       description={t("server_unavailable.description")}
     >
       <Button
         variant="default"
+        size="lg"
         onClick={() => void retryConnection()}
         disabled={retrying}
-        className="mt-2 text-sm"
+        className="w-full"
       >
-        <RefreshCw
-          size={15}
-          className={retrying ? "animate-spin" : undefined}
-        />
+        <RefreshCw className={cn("size-4", retrying && "animate-spin")} />
         {t("server_unavailable.retry")}
       </Button>
     </MessageScreen>

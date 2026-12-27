@@ -1,179 +1,208 @@
-import { FolderOpen } from "lucide-react";
+import { useState } from "react";
+import { ExternalLink, FolderOpen, Loader2, RotateCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button } from "../../components/ui/button";
+import { InfoTip } from "../../components/ui/InfoTip";
+import { Tooltip } from "../../components/ui/Tooltip";
 import {
   abandonUpload,
   leaveResult,
   openReplayDir,
   retryUpload,
 } from "../../core/commands";
-import { formatTime } from "../../lib/formatTime";
-import { PlayerStatus, UploadPhase, type ResultView } from "../../models/Race";
+import { toast } from "../../lib/toast";
+import { webUrls } from "../../lib/webUrls";
+import {
+  ForfeitCause,
+  PlayerStatus,
+  UploadPhase,
+  type ResultView,
+} from "../../models/Race";
+import { AbandonUploadModal } from "./AbandonUploadModal";
 import { BingoResult } from "./BingoResult";
+import { ResultSummary } from "./ResultSummary";
+import {
+  isUploadActive,
+  isUploadFailed,
+  uploadPercent,
+  uploadReasonKey,
+  uploadStatusKey,
+} from "./Uploads";
 
-const UPLOAD_ACTIVE = new Set<UploadPhase>([
-  UploadPhase.Preparing,
-  UploadPhase.Uploading,
-  UploadPhase.Processing,
-]);
+const CAUSE_KEYS = {
+  [ForfeitCause.AdminForced]: "race.cause.admin_forced",
+  [ForfeitCause.Disconnected]: "race.cause.disconnected",
+  [ForfeitCause.StreamStopped]: "race.cause.stream_stopped",
+  [ForfeitCause.AutosplitLost]: "race.cause.autosplit_lost",
+  [ForfeitCause.SplitsInvalid]: "race.cause.splits_invalid",
+  [ForfeitCause.Kicked]: "race.cause.kicked",
+  [ForfeitCause.Expired]: "race.cause.expired",
+} as const;
 
 export function Finished({ race }: { race: ResultView }) {
   const { t } = useTranslation("app");
+  const [confirmingAbandon, setConfirmingAbandon] = useState(false);
+
   const { result, upload, replay_saved: replaySaved } = race;
 
   const finished = result.player_status === PlayerStatus.Finished;
-  const position = result.finish_position;
+  const causeKey = !finished && result.cause ? CAUSE_KEYS[result.cause] : null;
 
-  const positionLabel = position
-    ? t("race.position_ordinal" as "race.finish_position", {
-        count: position,
-        ordinal: true,
-      })
-    : null;
-
-  const uploadActive = upload != null && UPLOAD_ACTIVE.has(upload.phase);
-  const uploadPct =
-    upload && upload.total_bytes > 0
-      ? Math.min(100, (upload.sent_bytes / upload.total_bytes) * 100)
-      : 0;
+  const uploadActive = upload != null && isUploadActive(upload.phase);
+  const uploadPct = uploadPercent(upload);
   const uploadRetryable =
     upload != null &&
-    (upload.phase === UploadPhase.Failed ||
-      upload.phase === UploadPhase.QuotaExhausted ||
-      upload.phase === UploadPhase.Abandoned);
+    (isUploadFailed(upload.phase) || upload.phase === UploadPhase.Abandoned);
+  const uploadReason = upload && uploadReasonKey(upload.phase, upload.error);
 
   return (
-    <div className="h-full flex flex-col items-center justify-center gap-6 px-6 py-10">
-      {result.bingo ? (
-        <BingoResult bingo={result.bingo} />
-      ) : (
-        <>
-          <div className="flex flex-col items-center gap-1">
-            {finished && positionLabel ? (
-              <>
-                <span className="text-4xl font-bold font-mono tracking-wide text-text">
-                  {positionLabel}
-                </span>
-                <span className="text-2xs text-dim font-mono tracking-wide">
-                  {t("race.finish_position")}
-                </span>
-              </>
-            ) : finished ? (
-              <>
-                <span className="text-4xl font-bold font-mono tracking-wide text-text">
-                  {t("race.finished_title")}
-                </span>
-                <span className="text-2xs text-dim font-mono tracking-wide">
-                  {t("race.finished_subtitle")}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="text-4xl font-bold font-mono tracking-wide text-muted">
-                  {positionLabel
-                    ? `${t("race.status_dnf")} - ${positionLabel}`
-                    : t("race.status_dnf")}
-                </span>
-                <span className="text-2xs text-dim font-mono tracking-wide">
-                  {t("race.status_forfeited")}
-                </span>
-              </>
+    <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 py-4">
+      <div className="flex flex-1 flex-col justify-center gap-10">
+        {result.bingo ? (
+          <BingoResult bingo={result.bingo} />
+        ) : (
+          <div className="flex flex-col gap-4">
+            <ResultSummary
+              finished={finished}
+              position={result.finish_position}
+              timeMs={result.finishing_time_ms}
+            />
+            {causeKey && (
+              <p
+                role="status"
+                className="text-center text-sm text-sdr-text-muted"
+              >
+                {t(causeKey)}
+              </p>
             )}
           </div>
+        )}
 
-          {result.finishing_time_ms != null && (
-            <div className="flex flex-col items-center gap-1">
-              <span
-                className={`text-2xl font-bold font-mono tracking-wide ${finished ? "text-text" : "text-muted"}`}
-              >
-                {formatTime(result.finishing_time_ms)}
-              </span>
-              <span className="text-2xs text-dim font-mono tracking-wide">
-                {t("race.finish_time")}
-              </span>
+        {upload && (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {uploadActive && upload.phase !== UploadPhase.Uploading && (
+                  <Loader2 className="size-4 shrink-0 animate-spin text-sdr-text-muted" />
+                )}
+                <span
+                  className={`min-w-0 text-sm font-semibold ${
+                    upload.phase === UploadPhase.Done
+                      ? "text-sdr-green"
+                      : uploadRetryable
+                        ? "text-sdr-danger"
+                        : "text-sdr-text-primary"
+                  }`}
+                >
+                  {t(uploadStatusKey(upload.phase))}
+                </span>
+                {uploadActive && <InfoTip content={t("upload.blocking")} />}
+              </div>
+              {uploadActive && (
+                <Tooltip content={t("upload.abandon")} side="top">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setConfirmingAbandon(true)}
+                    aria-label={t("upload.abandon")}
+                    className="hover:bg-sdr-surface-card"
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </Tooltip>
+              )}
+              {uploadRetryable && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() =>
+                    void retryUpload(upload.lobby_id).catch(() =>
+                      toast.error(t("toast.upload_retry_failed")),
+                    )
+                  }
+                >
+                  <RotateCw className="size-4" />
+                  {t("upload.retry")}
+                </Button>
+              )}
             </div>
-          )}
+            {uploadReason && (
+              <p className="line-clamp-2 text-sm text-sdr-text-muted">
+                {t(uploadReason)}
+              </p>
+            )}
+            {upload.phase === UploadPhase.Uploading && (
+              <div className="flex items-center gap-3">
+                <div className="h-2 flex-1 overflow-hidden rounded-sm bg-sdr-surface-card">
+                  <div
+                    className="h-full bg-sdr-accent transition-all duration-300"
+                    style={{ width: `${uploadPct}%` }}
+                  />
+                </div>
+                <span className="w-10 shrink-0 text-right text-sm font-semibold text-sdr-text-primary tabular-nums">
+                  {Math.round(uploadPct)}%
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
-          <span
-            className={`text-xs font-mono tracking-wider uppercase ${finished ? "text-green" : "text-red"}`}
-          >
-            {finished ? t("race.status_finished") : t("race.status_dnf")}
-          </span>
-        </>
-      )}
-
-      {upload && (
-        <div className="flex w-full flex-col items-center gap-2">
-          <span
-            className={`text-2xs font-mono tracking-wide ${
-              upload.phase === UploadPhase.Done
-                ? "text-green"
-                : uploadRetryable
-                  ? "text-red"
-                  : "text-dim"
-            }`}
-          >
-            {t(`upload.${upload.phase}`)}
-          </span>
-          {upload.phase === UploadPhase.Uploading && (
-            <div className="h-1.5 w-full rounded-sm bg-bg2 overflow-hidden">
-              <div
-                className="h-full rounded-sm bg-green transition-[width] duration-300"
-                style={{ width: `${uploadPct}%` }}
-              />
-            </div>
-          )}
-          {uploadActive && (
-            <>
-              <span className="text-2xs font-mono tracking-wide text-dim">
-                {t("upload.blocking")}
-              </span>
-              <Button
-                variant="outline"
-                onClick={() => void abandonUpload()}
-                className="w-full py-2"
-              >
-                {t("upload.abandon")}
-              </Button>
-            </>
-          )}
-          {uploadRetryable && (
-            <Button
-              variant="outline"
-              onClick={() => void retryUpload()}
-              className="w-full py-2"
-            >
-              {t("upload.retry")}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {replaySaved && (
-        <div className="mt-auto flex w-full flex-col items-center gap-2">
-          <span className="text-2xs font-mono tracking-wide text-dim">
-            {t("replay.saved")}
-          </span>
+      <div className="flex shrink-0 flex-col gap-2">
+        {replaySaved ? (
           <Button
-            variant="outline"
+            variant="default"
+            size="lg"
             onClick={() => void openReplayDir()}
-            className="w-full py-3"
+            className="w-full"
           >
-            <FolderOpen size={14} />
+            <FolderOpen className="size-4" />
             {t("replay.show_in_folder")}
           </Button>
-        </div>
-      )}
+        ) : (
+          race.replay_error && (
+            <p
+              role="status"
+              className="text-center text-sm text-sdr-text-muted"
+            >
+              {t("race.replay_not_saved")}{" "}
+              {t(`replay.failure.${race.replay_error}`)}
+            </p>
+          )
+        )}
+        <Button
+          variant="default"
+          size="lg"
+          onClick={() => void openUrl(webUrls.history(race.code))}
+          className="w-full"
+        >
+          <ExternalLink className="size-4" />
+          {t("bingo.view_results")}
+        </Button>
+        <Button
+          variant="focus"
+          size="lg"
+          onClick={() => void leaveResult()}
+          disabled={uploadActive}
+          className="w-full"
+        >
+          {t("race.new_race")}
+        </Button>
+      </div>
 
-      <Button
-        variant="outline"
-        size="lg"
-        onClick={() => void leaveResult()}
-        disabled={uploadActive}
-        className={`w-full ${replaySaved ? "" : "mt-auto"}`}
-      >
-        {t("race.new_race")}
-      </Button>
+      {confirmingAbandon && upload && uploadActive && (
+        <AbandonUploadModal
+          gameName={upload.game_name}
+          onConfirm={() => {
+            setConfirmingAbandon(false);
+            void abandonUpload(upload.lobby_id).catch(() =>
+              toast.error(t("toast.upload_abandon_failed")),
+            );
+          }}
+          onCancel={() => setConfirmingAbandon(false)}
+        />
+      )}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import App from "./App";
 import { followView } from "./core/appView";
 import { logError } from "./core/commands";
 import { playScreenSound } from "./modules/race/soundBetween";
+import { showScreenToast } from "./modules/race/toastBetween";
 import "./i18n";
 import "./index.css";
 
@@ -32,7 +33,10 @@ window.addEventListener("unhandledrejection", ({ reason }) =>
   logFailure(reason),
 );
 
-void followView(queryClient, playScreenSound);
+void followView(queryClient, (before, after) => {
+  playScreenSound(before, after);
+  showScreenToast(before, after);
+});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

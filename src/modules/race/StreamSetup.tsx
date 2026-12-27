@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SplitList } from "../../components/SplitList";
+import { AlertBanner } from "../../components/ui/AlertBanner";
 import { Button } from "../../components/ui/button";
 import { logError, publish } from "../../core/commands";
 import { tryCatch } from "../../lib/tryCatch";
@@ -47,40 +48,33 @@ export function StreamSetup({
   };
 
   return (
-    <div className="h-full flex flex-col gap-3 px-4 py-4 overflow-y-auto">
-      <LobbyHeader race={race} earlyStart={race.autosplit.run_in_progress} />
-
-      <div className="relative shrink-0">
-        <PreviewCanvas
-          onClick={publishing ? undefined : () => setPickerOpen(true)}
-        />
-        {debugStream && (
-          <CopyLogsButton className="absolute bottom-2 right-2" />
-        )}
+    <div className="flex h-full flex-col gap-4 overflow-y-auto">
+      <div className="flex shrink-0 flex-col">
+        <div className="relative flex shrink-0">
+          <PreviewCanvas
+            onClick={publishing ? undefined : () => setPickerOpen(true)}
+            sourceLabel={sourceLabel}
+          />
+          {debugStream && <CopyLogsButton className="absolute top-2 right-2" />}
+        </div>
+        <LobbyHeader race={race} earlyStart={race.autosplit.run_in_progress} />
       </div>
-      <p className="text-2xs text-dim font-mono tracking-wide text-center -mt-1">
-        {t("stream.change_source_hint")}
-        {sourceLabel && <span className="text-text"> ({sourceLabel})</span>}
-      </p>
 
       <SplitList segments={race.segments} />
 
-      {error && (
-        <p className="text-2xs text-red font-mono tracking-wide leading-relaxed">
-          ⚠ {error}
-        </p>
-      )}
-
-      <Button
-        variant="primary"
-        size="lg"
-        onClick={() => void handlePublish()}
-        disabled={publishing}
-        className="w-full mt-auto"
-      >
-        {publishing && <Loader2 size={14} className="animate-spin" />}
-        {publishing ? t("stream.publishing") : t("stream.publish")}
-      </Button>
+      <div className="mt-auto flex shrink-0 flex-col gap-3 px-5 pb-4">
+        {error && <AlertBanner>{error}</AlertBanner>}
+        <Button
+          variant="focus"
+          size="lg"
+          onClick={() => void handlePublish()}
+          disabled={publishing}
+          className="w-full"
+        >
+          {publishing && <Loader2 className="size-4 animate-spin" />}
+          {publishing ? t("stream.publishing") : t("stream.publish")}
+        </Button>
+      </div>
 
       {pickerOpen && (
         <SourcePicker current={source} onClose={() => setPickerOpen(false)} />

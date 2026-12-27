@@ -8,7 +8,7 @@ type Failure<TError> = {
   error: TError;
 };
 
-export type Result<T, TError = Error> = Success<T> | Failure<TError>;
+type Result<T, TError = Error> = Success<T> | Failure<TError>;
 
 export async function tryCatch<T, TError = Error>(
   promise: Promise<T>,

@@ -25,9 +25,11 @@ export const forfeit = (lobbyId: string) =>
 
 export const leaveResult = () => invoke<void>("leave_result");
 
-export const abandonUpload = () => invoke<void>("abandon_upload");
+export const abandonUpload = (lobbyId: string) =>
+  invoke<void>("abandon_upload", { lobbyId });
 
-export const retryUpload = () => invoke<void>("retry_upload");
+export const retryUpload = (lobbyId: string) =>
+  invoke<void>("retry_upload", { lobbyId });
 
 export const resetAttempt = () => invoke<void>("reset_attempt");
 

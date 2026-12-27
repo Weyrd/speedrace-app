@@ -26,7 +26,7 @@ export interface SegmentSplit {
   isSubsplit: boolean;
 }
 
-export interface SegmentSection {
+interface SegmentSection {
   name: string | null;
   splits: SegmentSplit[];
 }

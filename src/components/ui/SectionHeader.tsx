@@ -1,16 +1,20 @@
 import type { LucideIcon } from "lucide-react";
+import { InfoTip } from "./InfoTip";
 
 export function SectionHeader({
   icon: Icon,
   label,
+  info,
 }: {
   icon: LucideIcon;
   label: string;
+  info?: string;
 }) {
   return (
-    <span className="flex items-center gap-2 text-xs font-mono tracking-wide text-muted">
-      <Icon size={14} className="text-dim" />
+    <h2 className="flex items-center gap-2 font-display text-base font-bold text-sdr-text-primary uppercase">
+      <Icon className="size-4 shrink-0 text-sdr-text-muted" />
       {label}
-    </span>
+      {info && <InfoTip content={info} />}
+    </h2>
   );
 }

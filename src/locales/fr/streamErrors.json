@@ -1,10 +1,10 @@
 {
   "NOT_IN_STREAM_SETUP": "Le stream ne peut être démarré que pendant la préparation.",
   "NO_WHIP_URL": "Le lobby n'a pas d'adresse de stream.",
-  "FFMPEG_MISSING": "Le composant d'encodage vidéo est manquant. Redémarre l'app pour le réinstaller.",
-  "CAPTURE_FAILED": "Impossible de capturer la source sélectionnée. Choisis-en une autre.",
+  "FFMPEG_MISSING": "Le composant d'encodage vidéo est manquant. Redémarrez l'app pour le réinstaller.",
+  "CAPTURE_FAILED": "Impossible de capturer la source sélectionnée. Choisissez-en une autre.",
   "FFMPEG_SPAWN": "Impossible de lancer l'encodeur vidéo.",
   "FFMPEG_REJECTED_ARGS": "L'encodeur vidéo a rejeté sa configuration. Merci de signaler ce bug.",
-  "NOT_LIVE": "Le stream n'est pas passé en direct. Vérifie ta connexion et réessaie.",
-  "STREAM_READY_FAILED": "Le stream a démarré mais le serveur n'a pas reçu de confirmation. Réessaie."
+  "NOT_LIVE": "Le stream n'est pas passé en direct. Vérifiez votre connexion et réessayez.",
+  "STREAM_READY_FAILED": "Le stream a démarré mais le serveur n'a pas reçu de confirmation. Réessayez."
 }

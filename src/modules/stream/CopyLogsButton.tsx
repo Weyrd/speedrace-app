@@ -38,20 +38,19 @@ export function CopyLogsButton({ className }: { className?: string }) {
     state === CopyState.Copied ? Check : state === CopyState.Error ? X : Copy;
 
   return (
-    <Tooltip content={t("stream.copy_logs")}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={(e) => void handleClick(e)}
-        aria-label={t("stream.copy_logs")}
-        className={cn(
-          "bg-black/70 text-dim hover:text-text hover:bg-black/90",
-          className,
-        )}
-      >
-        <Icon size={14} />
-      </Button>
-    </Tooltip>
+    <span className={cn("flex", className)}>
+      <Tooltip content={t("stream.copy_logs")}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={(e) => void handleClick(e)}
+          aria-label={t("stream.copy_logs")}
+          className="bg-sdr-surface-darker/80 text-sdr-text-muted hover:bg-sdr-surface-darker hover:text-sdr-text-primary"
+        >
+          <Icon className="size-4" />
+        </Button>
+      </Tooltip>
+    </span>
   );
 }

@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { LiveTime } from "../../components/LiveTime";
 import { SplitList } from "../../components/SplitList";
 import { formatTime } from "../../lib/formatTime";
@@ -7,30 +6,20 @@ import type { TrainingView } from "../../models/Training";
 import { attemptProgress } from "./attemptProgress";
 
 export function TrainingRun({ training }: { training: TrainingView }) {
-  const { t } = useTranslation("app");
   const { attempt, segments } = training;
   const finished = attempt?.finished ?? false;
 
   return (
     <>
-      <div className="flex flex-col items-center gap-2 py-6">
-        <span
-          role="status"
-          className={cn(
-            "text-xs font-mono tracking-wide text-muted",
-            finished && "text-green",
-          )}
-        >
-          {!attempt
-            ? t("training.ready")
-            : finished
-              ? t("training.finished")
-              : t("training.running")}
-        </span>
+      <div className="flex shrink-0 justify-center px-5">
         <span
           className={cn(
-            "text-4xl font-bold font-mono tracking-wide text-text",
-            !attempt && "text-dim",
+            "font-display text-6xl leading-none font-extrabold tabular-nums",
+            !attempt
+              ? "text-sdr-text-subtle"
+              : finished
+                ? "text-sdr-green"
+                : "text-sdr-text-primary",
           )}
         >
           {attempt && !finished ? (

@@ -1,26 +1,34 @@
 import { useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
+import logo from "../../assets/logo.svg";
+import { MessageScreen } from "../../components/MessageScreen";
 import { Button } from "../../components/ui/button";
 import { login } from "../../core/commands";
+import { toast } from "../../lib/toast";
 
 export function Login({ opening }: { opening: boolean }) {
   const { t } = useTranslation(["common", "app"]);
   return (
-    <div className="h-full flex flex-col items-center justify-center gap-3 px-6 py-10">
-      <span className="text-3xl font-bold tracking-wide text-text font-mono">
-        {t("common:brand")}
-        <span className="text-accent">.</span>run
-      </span>
-
-      <div className="w-full flex flex-col items-center gap-2 pt-10">
-        <Button
-          variant="success"
-          size="lg"
-          onClick={() => void login()}
-          className="w-full"
-        >
-          {opening ? t("app:login.connecting") : t("app:login.connect")}
-        </Button>
-      </div>
-    </div>
+    <MessageScreen
+      logo={logo}
+      title={
+        <>
+          {t("common:brand")}
+          <span className="text-sdr-accent">.</span>run
+        </>
+      }
+    >
+      <Button
+        variant="focus"
+        size="lg"
+        onClick={() =>
+          void login().catch(() => toast.error(t("app:toast.login_failed")))
+        }
+        className="w-full"
+      >
+        {opening && <Loader2 className="size-4 animate-spin" />}
+        {opening ? t("app:login.connecting") : t("app:login.connect")}
+      </Button>
+    </MessageScreen>
   );
 }

@@ -95,7 +95,7 @@ The Rust side holds the state and sends the whole view to React, which only show
 
 ### 1. Log in
 
-Launch the app and sign in. **Login via web** opens your browser, you authenticate there, and
+Launch the app and sign in. **Connect to the web** opens your browser, you authenticate there, and
 you're redirected straight back into the app. You need to create an account on the main website first.
 
 <img src="docs/screenshots/01-login.png" alt="Login screen" width="320" />

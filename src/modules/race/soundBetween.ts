@@ -2,10 +2,7 @@ import { loadCountdown, playSound, Sound } from "../../lib/sound";
 import { ScreenName, type Screen } from "../../models/AppView";
 import { PlayerStatus } from "../../models/Race";
 
-export function soundBetween(
-  before: Screen | undefined,
-  after: Screen,
-): Sound | null {
+function soundBetween(before: Screen | undefined, after: Screen): Sound | null {
   const lobbyId = before?.name === ScreenName.Race ? before.lobby_id : null;
   if (after.name === ScreenName.Race) {
     return after.lobby_id === lobbyId ? null : Sound.LobbyEnter;

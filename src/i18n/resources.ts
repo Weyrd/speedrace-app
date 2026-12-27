@@ -10,8 +10,6 @@ const resources = {
   streamErrors,
 } as const;
 
-export default resources;
-
 declare module "i18next" {
   interface CustomTypeOptions {
     defaultNS: "common";

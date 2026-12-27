@@ -20,23 +20,15 @@ export function TrayHint() {
 
   return (
     <Modal open onOpenChange={(next) => !next && dismiss()}>
-      <Modal.Title asChild>
-        <p className="text-text font-mono tracking-wide font-bold mb-1.5">
-          {t("app:tray_hint.title")}
-        </p>
-      </Modal.Title>
-      <Modal.Description asChild>
-        <p className="text-xs text-muted font-mono tracking-wide leading-relaxed mb-4 whitespace-pre-line">
-          {t("app:tray_hint.message")}
-        </p>
+      <Modal.Title>{t("app:tray_hint.title")}</Modal.Title>
+      <Modal.Description className="mt-2 whitespace-pre-line">
+        {t("app:tray_hint.message")}
       </Modal.Description>
-      <Button
-        variant="outline"
-        onClick={dismiss}
-        className="w-full py-2 text-2xs"
-      >
-        {t("common:got_it")}
-      </Button>
+      <div className="mt-5 flex gap-2">
+        <Button variant="focus" onClick={dismiss} className="flex-1">
+          {t("common:got_it")}
+        </Button>
+      </div>
     </Modal>
   );
 }

@@ -1,8 +1,15 @@
-import { TriangleAlert } from "lucide-react";
+import { Radio, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { GameTitle } from "../../components/GameTitle";
 import { AutosplitterIcon, LiveSplitIcon } from "../../components/SourceIcons";
 import { Tooltip } from "../../components/ui/Tooltip";
-import type { RaceView } from "../../models/Race";
+import { RaceType, type RaceView } from "../../models/Race";
+
+const RACE_TYPE_LABEL = {
+  [RaceType.Casual]: { key: "race.type_casual", color: "text-sdr-green" },
+  [RaceType.Ranked]: { key: "race.type_ranked", color: "text-sdr-gold" },
+  [RaceType.Bingo]: { key: "race.type_bingo", color: "text-sdr-blue" },
+} as const;
 
 export function LobbyHeader({
   race,
@@ -14,58 +21,52 @@ export function LobbyHeader({
   earlyStart: boolean;
 }) {
   const { t } = useTranslation("app");
-  const { code, autosplit } = race;
+  const { code, race_type: raceType, autosplit } = race;
   const dash = code.indexOf("-");
   const codePrefix = dash >= 0 ? code.slice(0, dash) : code;
   const codeSuffix = dash >= 0 ? code.slice(dash) : "";
 
   return (
-    <div className="border border-border rounded-sm bg-bg1 px-3.5 py-3 flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          {live ? (
-            <span className="text-2xs font-mono tracking-wider uppercase text-red font-bold">
-              LIVE
-            </span>
-          ) : (
-            <span className="text-2xs font-mono tracking-wider uppercase text-dim">
-              {t("stream.lobby")}
-            </span>
-          )}
-          <span className="text-2xs font-mono tracking-wider">
-            <span className="text-dim">{codePrefix}</span>
-            <span className="font-medium text-accent">{codeSuffix}</span>
+    <div className="flex shrink-0 flex-col gap-1 bg-sdr-edge px-5 py-3">
+      <div className="flex items-center gap-3 text-xs font-semibold tracking-wider uppercase tabular-nums">
+        {live ? (
+          <span className="flex items-center gap-1 text-sdr-danger">
+            <Radio className="size-4" />
+            LIVE
           </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {autosplit.autosplitter && <AutosplitterIcon />}
-          {autosplit.livesplit && <LiveSplitIcon />}
-          {earlyStart && (
-            <Tooltip content={t("autosplit.early_start_tooltip")} side="top">
-              <TriangleAlert className="w-3.5 h-3.5 text-red" />
-            </Tooltip>
-          )}
-          {!autosplit.names_match && (
-            <Tooltip
-              content={t("autosplit.splits_mismatch_tooltip")}
-              side="top"
-            >
-              <TriangleAlert className="w-3.5 h-3.5 text-red" />
-            </Tooltip>
-          )}
-        </div>
-      </div>
-
-      <span className="text-base font-bold font-mono tracking-wide text-text leading-tight">
-        {race.game_name}
-      </span>
-
-      {race.category_name.length > 0 && (
-        <span className="text-2xs font-mono tracking-wide text-dim">
-          {race.category_name.join(" · ")}
+        ) : (
+          <span className="text-sdr-text-muted">{t("stream.lobby")}</span>
+        )}
+        <span className={RACE_TYPE_LABEL[raceType].color}>
+          {t(RACE_TYPE_LABEL[raceType].key)}
         </span>
-      )}
+        <span>
+          <span className="text-sdr-text-muted">#{codePrefix}</span>
+          <span className="text-sdr-accent">{codeSuffix}</span>
+        </span>
+        <span className="ml-auto flex">
+          <div className="flex shrink-0 items-center gap-3">
+            {(autosplit.autosplitter || autosplit.autosplitter_failed) && (
+              <AutosplitterIcon failed={!autosplit.autosplitter} />
+            )}
+            {autosplit.livesplit && <LiveSplitIcon />}
+            {earlyStart && (
+              <Tooltip content={t("autosplit.early_start_tooltip")} side="top">
+                <TriangleAlert className="size-4 text-sdr-danger" />
+              </Tooltip>
+            )}
+            {!autosplit.names_match && (
+              <Tooltip
+                content={t("autosplit.splits_mismatch_tooltip")}
+                side="top"
+              >
+                <TriangleAlert className="size-4 text-sdr-danger" />
+              </Tooltip>
+            )}
+          </div>
+        </span>
+      </div>
+      <GameTitle gameName={race.game_name} categories={race.category_name} />
     </div>
   );
 }

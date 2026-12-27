@@ -1,13 +1,21 @@
 import { frameClock, useNow } from "../../hooks/useNow";
 import { formatTime } from "../../lib/formatTime";
 
-export function RaceClock({ startedAtMs }: { startedAtMs: number }) {
+export function RaceClock({
+  startedAtMs,
+  hasSplits,
+}: {
+  startedAtMs: number;
+  hasSplits: boolean;
+}) {
   const elapsed = useNow(frameClock) - startedAtMs;
   const negative = elapsed < 0;
   return (
-    <div className="flex justify-center py-2">
+    <div
+      className={`flex justify-center px-5 ${hasSplits ? "shrink-0" : "flex-1 items-center"}`}
+    >
       <span
-        className={`text-4xl font-bold font-mono tracking-wide transition-colors ${negative ? "text-muted" : "text-text"}`}
+        className={`font-display text-6xl leading-none font-extrabold tabular-nums transition-colors ${negative ? "text-sdr-text-muted" : "text-sdr-text-primary"}`}
       >
         {(negative ? "-" : "") + formatTime(Math.abs(elapsed))}
       </span>

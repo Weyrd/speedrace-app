@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
 
 export function Thumb({
   queryKey,
@@ -16,23 +15,19 @@ export function Thumb({
   });
   if (isError) {
     return (
-      <div className="w-full h-full flex items-center justify-center">
-        <span className="text-2xs text-dim font-mono">-</span>
+      <div className="flex size-full items-center justify-center">
+        <span className="text-sm text-sdr-text-subtle">-</span>
       </div>
     );
   }
   if (!data) {
-    return (
-      <div className="w-full h-full flex items-center justify-center">
-        <Loader2 size={16} className="animate-spin text-dim" />
-      </div>
-    );
+    return <div className="size-full animate-pulse bg-sdr-edge" />;
   }
   return (
     <img
       src={`data:image/jpeg;base64,${data}`}
       alt=""
-      className="w-full h-full object-contain"
+      className="size-full object-contain"
     />
   );
 }

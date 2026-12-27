@@ -12,14 +12,14 @@ export function Checkbox({
   className?: string;
 }) {
   return (
-    <label className={cn("flex items-center gap-2 cursor-pointer", className)}>
+    <label className={cn("flex cursor-pointer items-start gap-3", className)}>
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="accent-accent"
+        className="mt-0.5 size-4 shrink-0 accent-sdr-accent"
       />
-      <span className="text-2xs font-mono text-dim">{label}</span>
+      <span className="text-sm text-sdr-text-primary">{label}</span>
     </label>
   );
 }

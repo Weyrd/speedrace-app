@@ -1,7 +1,3 @@
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform);
-
 function codeToKey(code: string): string | null {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
@@ -65,29 +61,4 @@ export function eventToLiveAccelerator(e: KeyboardEvent): string {
   const key = eventToKey(e);
   if (key) parts.push(key);
   return parts.join("+");
-}
-
-export function formatAccelerator(accel: string): string {
-  return accel
-    .split("+")
-    .map((part) => {
-      switch (part) {
-        case "CmdOrCtrl":
-        case "CommandOrControl":
-          return isMac ? "⌘" : "Ctrl";
-        case "Ctrl":
-        case "Control":
-          return isMac ? "⌃" : "Ctrl";
-        case "Alt":
-          return isMac ? "⌥" : "Alt";
-        case "Shift":
-          return isMac ? "⇧" : "Shift";
-        case "Super":
-        case "Meta":
-          return isMac ? "⌘" : "Win";
-        default:
-          return part;
-      }
-    })
-    .join("+");
 }

@@ -21,7 +21,6 @@
     "tab_windows": "Windows",
     "no_windows": "No capturable window found",
     "refresh_windows": "Refresh window list",
-    "fullscreen_hint": "Game not listed? Try Fullscreen.",
     "minimized_thumb": "Minimized: the image will appear once you focus the game",
     "change_source_hint": "Click the preview to change the source",
     "encoder_fallback_hint": "{{encoder}} couldn't start. Testing with the CPU encoder instead",
@@ -31,10 +30,16 @@
     "publish": "Publish",
     "publishing": "Publishing...",
     "error_start": "Couldn't start the stream.",
-    "stream_active": "Stream active",
     "stream_lost": "Stream lost",
     "reconnecting": "Reconnecting...",
-    "stop_stream": "Stop stream"
+    "stop_stream": "Stop stream",
+    "failure": {
+      "connection_lost": "The connection to the stream server was lost.",
+      "encoder_stopped": "The video encoder stopped.",
+      "source_lost": "The captured source is no longer available.",
+      "unknown": "Unknown error."
+    },
+    "change_source_short": "Click to change"
   },
   "waiting": {
     "waiting_host": "Waiting for the host\nto start the race..."
@@ -43,26 +48,34 @@
     "finish": "Finish",
     "forfeit": "Forfeit",
     "finished_title": "Race Complete",
-    "finished_subtitle": "Results have been saved.",
     "new_race": "New Race?",
     "finish_position": "Finish Position",
-    "finish_time": "Finish Time",
-    "status_finished": "Finished",
-    "status_forfeited": "Forfeited",
     "status_dnf": "DNF",
     "position_ordinal_one": "{{count}}st",
     "position_ordinal_two": "{{count}}nd",
     "position_ordinal_few": "{{count}}rd",
-    "position_ordinal_other": "{{count}}th"
+    "position_ordinal_other": "{{count}}th",
+    "type_casual": "Casual",
+    "type_ranked": "Ranked",
+    "type_bingo": "Bingo",
+    "finish_shortcut": "Shortcut {{keys}}",
+    "cause": {
+      "admin_forced": "A referee ended your race.",
+      "disconnected": "The app stayed disconnected for too long.",
+      "stream_stopped": "Your stream stayed off for too long.",
+      "autosplit_lost": "The autosplitter stopped responding.",
+      "splits_invalid": "Your splits did not match the race.",
+      "kicked": "You were removed from the race.",
+      "expired": "The race reached its time limit."
+    },
+    "finish_pending": "Finish sent, waiting for the server.",
+    "replay_not_saved": "Replay not saved."
   },
   "training": {
     "title": "Training",
     "attempt": "Attempt {{number}}",
     "loading": "Loading splits",
     "no_source": "Waiting for LiveSplit",
-    "ready": "Ready",
-    "running": "Running",
-    "finished": "Finished",
     "reset": "Reset",
     "end": "End",
     "pending_one": "{{count}} attempt waiting to be sent",
@@ -76,12 +89,14 @@
     "draw": "Draw",
     "won_by": "Won by {{names}}",
     "squares": "Squares claimed",
-    "duration": "Duration",
     "view_results": "View results"
   },
   "replay": {
-    "saved": "Replay saved to your computer",
-    "show_in_folder": "Show in folder"
+    "show_in_folder": "Show replay in folder",
+    "failure": {
+      "disk_full": "The disk is full.",
+      "unknown": "Unknown error."
+    }
   },
   "upload": {
     "preparing": "Preparing VOD upload...",
@@ -89,17 +104,34 @@
     "processing": "Verifying upload...",
     "done": "VOD uploaded",
     "failed": "Upload failed",
-    "quota_exhausted": "Upload quota exhausted. Try again later",
+    "quota_exhausted": "YouTube quota reached, try again later.",
     "abandoned": "Upload abandoned",
     "abandon": "Abandon upload",
     "retry": "Retry upload",
-    "blocking": "You can start a new race once the upload finishes"
+    "blocking": "You can start a new race once the upload finishes",
+    "error": {
+      "no_connection": "No internet connection.",
+      "refused": "The server refused the upload.",
+      "video_not_found": "The video file was not found.",
+      "unknown": "Unknown error."
+    },
+    "abandon_title": "Abandon upload?",
+    "abandon_confirm": "Abandon",
+    "list_title": "VOD uploads",
+    "list_empty": "No VOD waiting to upload.",
+    "queued": "Waiting",
+    "retry_short": "Retry",
+    "waiting_one": "{{count}} VOD waiting to upload",
+    "waiting_other": "{{count}} VODs waiting to upload",
+    "paused": "VOD uploads are paused during the race.",
+    "abandon_message": "Your race on {{game}} will be reported to moderators as <red>missing its VOD</red>."
   },
   "autosplit": {
     "early_start_tooltip": "Your timer looks already running. Reset before the race starts to avoid a penalty.",
     "wasm_connected_tooltip": "WASM autosplitter connected",
     "livesplit_connected_tooltip": "LiveSplit connected",
-    "splits_mismatch_tooltip": "LiveSplit splits differ from the race's, splits won't be recorded"
+    "splits_mismatch_tooltip": "LiveSplit splits differ from the race's, splits won't be recorded",
+    "wasm_failed_tooltip": "Autosplitter unavailable. Finish with LiveSplit or the Finish button."
   },
   "stop_modal": {
     "title_racing": "Forfeit the race?",
@@ -114,7 +146,8 @@
     "install": "Install",
     "required_title": "Update required",
     "required_body": "This version of Speedrace is no longer accepted by the server.\nInstall the latest version to continue.",
-    "none_found": "No update found yet. Try again in a few minutes."
+    "none_found": "No update found yet. Try again in a few minutes.",
+    "required_version": "Version {{version}}"
   },
   "header": {
     "open_lobby": "Open lobby in browser",
@@ -137,5 +170,29 @@
   "tray_hint": {
     "title": "Still running",
     "message": "Speedrace keeps running in the tray.\nClick the tray icon to bring it back,\nor use the close button to quit."
+  },
+  "connection": {
+    "lost": "Server connection lost.",
+    "reconnecting": "Connecting to the server..."
+  },
+  "toast": {
+    "lobby_closed": {
+      "deleted": "The lobby was deleted.",
+      "deleted_by_referee": "A referee closed the lobby.",
+      "deleted_by_admin": "An admin closed the lobby.",
+      "kicked": "You were removed from the lobby."
+    },
+    "forfeit_failed": "Your forfeit was not sent. Try again.",
+    "stream_error": "The stream stopped.",
+    "login_failed": "The browser could not be opened. Try again.",
+    "logout_failed": "Logout failed. Try again.",
+    "stop_stream_failed": "The stream could not be stopped. Try again.",
+    "upload_retry_failed": "The upload could not restart. Try again.",
+    "upload_abandon_failed": "The upload could not be abandoned. Try again.",
+    "finish_refused": "The server refused your finish.",
+    "finish_refused_detail": "Finish with the Finish button.",
+    "replay_stopped": "The replay is no longer recorded.",
+    "autosplitter_failed": "The autosplitter could not be downloaded.",
+    "autosplitter_failed_detail": "Finish with LiveSplit or the Finish button."
   }
 }

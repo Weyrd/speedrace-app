@@ -15,31 +15,31 @@ export function Training({ training }: { training: TrainingView }) {
   const running = training.attempt !== null && !training.attempt.finished;
 
   return (
-    <div className="h-full flex flex-col gap-3 px-4 py-4 overflow-y-auto">
+    <div className="flex h-full flex-col gap-6 overflow-y-auto pb-4">
       <TrainingCard training={training} />
       <Body training={training} />
-      <div className="mt-auto flex flex-col gap-3">
+      <div className="mt-auto flex shrink-0 flex-col gap-3 px-5">
         {training.pending_count > 0 && (
-          <p className="flex items-center justify-center gap-2 text-2xs font-mono tracking-wide text-muted">
-            <CloudOff size={14} className="text-dim" />
+          <p className="flex items-center justify-center gap-2 text-sm text-sdr-text-muted tabular-nums">
+            <CloudOff className="size-4 text-sdr-text-subtle" />
             {t("training.pending", { count: training.pending_count })}
           </p>
         )}
         <div className="flex gap-2">
           {training.status === TrainingStatus.Ready && (
             <Button
-              variant="default"
+              variant="focus"
               size="lg"
               onClick={() => void resetAttempt()}
               disabled={!running}
               className="flex-1"
             >
-              <RotateCcw size={14} />
+              <RotateCcw className="size-4" />
               {t("training.reset")}
             </Button>
           )}
           <Button
-            variant="outline"
+            variant="default"
             size="lg"
             onClick={() => (running ? setConfirming(true) : void endTraining())}
             className="flex-1"
@@ -64,14 +64,16 @@ function Body({ training }: { training: TrainingView }) {
     case TrainingStatus.Loading:
       return (
         <Waiting
-          icon={<Loader2 size={32} className="animate-spin text-dim" />}
+          icon={
+            <Loader2 className="size-8 animate-spin text-sdr-text-subtle" />
+          }
           title={t("training.loading")}
         />
       );
     case TrainingStatus.NoSource:
       return (
         <Waiting
-          icon={<Hourglass size={32} className="text-dim" />}
+          icon={<Hourglass className="size-8 text-sdr-text-subtle" />}
           title={t("training.no_source")}
         />
       );
@@ -84,12 +86,10 @@ function Waiting({ icon, title }: { icon: ReactNode; title: string }) {
   return (
     <div
       role="status"
-      className="flex flex-1 flex-col items-center justify-center gap-4 text-center"
+      className="flex flex-1 flex-col items-center justify-center gap-3 px-5 text-center"
     >
       {icon}
-      <p className="text-base font-bold font-mono tracking-wide text-text">
-        {title}
-      </p>
+      <p className="text-sm font-semibold text-sdr-text-muted">{title}</p>
     </div>
   );
 }
