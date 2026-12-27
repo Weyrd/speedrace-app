@@ -14,7 +14,7 @@ use crate::config::socket_url;
 use crate::logging::{info, warn};
 use crate::race::lobby::{self, Lobby};
 use crate::race::{self, status};
-use crate::replay;
+use crate::replay::{self, upload};
 use crate::state::{
     change, changes, read, wait_until, Activity, Blocked, Connection, ConnectionStatus,
 };
@@ -72,6 +72,7 @@ pub async fn run(app: AppHandle) {
                 set_connection(&app, |connection| {
                     *connection = Connection {
                         status: ConnectionStatus::Connected,
+                        was_connected: true,
                         ..Connection::default()
                     };
                 });
@@ -83,12 +84,16 @@ pub async fn run(app: AppHandle) {
                     connection.status = ConnectionStatus::Disconnected;
                 });
             }
-            Err(Refusal::Banned) => return sign_out(&app, SignOut::Banned),
+            Err(Refusal::Banned) => {
+                let _ = sign_out(&app, SignOut::Banned);
+                return;
+            }
             Err(Refusal::Outdated) => {
                 return change(&app, |state| {
                     state.blocked = Some(Blocked::Outdated);
                     state.connection = Connection::default();
                     state.activity = Activity::Nothing;
+                    upload::prune(state);
                 });
             }
             Err(Refusal::Unreachable | Refusal::TokenRefused) => {
@@ -265,8 +270,8 @@ fn handle(app: &AppHandle, text: &str) -> bool {
             race::started(app, start);
         }
         ServerMessage::LobbyClosed { lobby_id, reason } => {
-            info!("lobby_closed {lobby_id}: {reason}");
-            race::closed(app, &lobby_id);
+            info!("lobby_closed {lobby_id}: {reason:?}");
+            race::closed(app, &lobby_id, reason);
         }
         ServerMessage::PlayerResult(result) => {
             info!("player_result: {:?}", result.player_status);
@@ -319,7 +324,7 @@ fn follow_lobby(app: &AppHandle, lobby: Option<Lobby>) {
         _ => None,
     });
     if let Some(lobby_id) = left {
-        race::closed(app, &lobby_id);
+        race::closed(app, &lobby_id, None);
     }
 }
 

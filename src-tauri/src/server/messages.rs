@@ -1,6 +1,8 @@
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
-use crate::race::lobby::{Lobby, PlayerResult};
+use crate::race::lobby::{Lobby, LobbyClosedReason, PlayerResult};
 use crate::training::attempt::{LiveTraining, TrainingSetup};
 
 const PROTOCOL_VERSION: u32 = 4;
@@ -16,7 +18,8 @@ pub enum ServerMessage {
     LobbyStart(LobbyStart),
     LobbyClosed {
         lobby_id: String,
-        reason: String,
+        #[serde(default, deserialize_with = "known_or_none")]
+        reason: Option<LobbyClosedReason>,
     },
     PlayerResult(PlayerResult),
     TrainingSetup(TrainingSetup),
@@ -26,6 +29,15 @@ pub enum ServerMessage {
     Ping,
     #[serde(other)]
     Unknown,
+}
+
+pub fn known_or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

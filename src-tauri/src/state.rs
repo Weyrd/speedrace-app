@@ -3,6 +3,7 @@ use tokio::sync::watch;
 
 use crate::account::{login::Login, Account};
 use crate::clock::Clock;
+use crate::race::lobby::LobbyClosedReason;
 use crate::race::{Race, RaceResult};
 use crate::replay::upload::Upload;
 use crate::settings::Settings;
@@ -16,11 +17,12 @@ pub struct State {
     pub blocked: Option<Blocked>,
     pub connection: Connection,
     pub activity: Activity,
+    pub closed_reason: Option<LobbyClosedReason>,
     pub ended_training_id: Option<String>,
     pub waiting_attempts: usize,
     pub source: CaptureSource,
     pub encoders: Vec<Encoder>,
-    pub upload: Option<Upload>,
+    pub uploads: Vec<Upload>,
     pub settings: Settings,
     pub clock: Clock,
     pub shortcut_paused: bool,
@@ -36,6 +38,7 @@ pub enum Blocked {
 pub struct Connection {
     pub status: ConnectionStatus,
     pub failures: u32,
+    pub was_connected: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]

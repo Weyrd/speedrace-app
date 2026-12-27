@@ -24,7 +24,7 @@ use tokio::sync::oneshot;
 
 use crate::logging::{info, warn};
 use crate::race::Stage;
-use crate::server::http::{call, ErrorCode, LobbyAction};
+use crate::server::http::{call, ApiError, ErrorCode, LobbyAction};
 use crate::server::socket;
 use crate::state::{change, changes, read, wait_until, Activity, State};
 use capture::Capture;
@@ -40,6 +40,15 @@ pub enum StreamStatus {
     Connecting,
     Live,
     Reconnecting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamFailure {
+    ConnectionLost,
+    EncoderStopped,
+    SourceLost,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -136,6 +145,7 @@ pub async fn publish(app: &AppHandle, lobby_id: &str) -> Result<(), StreamError>
             return Err(StreamError::NoWhipUrl);
         }
         race.stream = StreamStatus::Connecting;
+        race.stream_error = None;
         race.failed_encoder = None;
         Ok(race.lobby.whip_url.clone())
     })?;
@@ -159,13 +169,13 @@ pub async fn publish(app: &AppHandle, lobby_id: &str) -> Result<(), StreamError>
         result => result,
     };
     if result.is_err() && was_announced {
-        tell_stopped(app, lobby_id).await;
+        let _ = tell_stopped(app, lobby_id).await;
     }
     info!("[publish] end: {result:?}");
     result
 }
 
-pub async fn stop_live(app: &AppHandle, lobby_id: &str) {
+pub async fn stop_live(app: &AppHandle, lobby_id: &str) -> Result<(), String> {
     let was_live = change(app, |state| {
         let race = state.activity.race(lobby_id)?;
         if race.stage() == Stage::Racing {
@@ -176,7 +186,7 @@ pub async fn stop_live(app: &AppHandle, lobby_id: &str) {
         Some(was_live)
     });
     if was_live.is_none() && read(app, |state| state.activity.is_race(lobby_id)) {
-        return;
+        return Err("the race has started".to_string());
     }
     let video = app.state::<Video>();
     let mut video = video.0.lock().await;
@@ -184,8 +194,10 @@ pub async fn stop_live(app: &AppHandle, lobby_id: &str) {
         video.halt().await;
     }
     if was_live == Some(true) {
-        tell_stopped(app, lobby_id).await;
+        let told = tell_stopped(app, lobby_id).await;
+        told.map_err(|e| format!("{e:?}"))?;
     }
+    Ok(())
 }
 
 pub async fn forget_failed_preview(app: &AppHandle) {
@@ -240,18 +252,17 @@ pub async fn diagnostics(app: &AppHandle) -> String {
     text + &capture::diagnostics(&read(app, |state| state.source.clone()))
 }
 
-async fn tell_stopped(app: &AppHandle, lobby_id: &str) {
+async fn tell_stopped(app: &AppHandle, lobby_id: &str) -> Result<(), ApiError> {
     let is_before_race = read(app, |state| {
         matches!(&state.activity, Activity::Race(race)
             if race.lobby.lobby_id == lobby_id && race.stage() != Stage::Racing)
     });
     if !is_before_race {
-        return;
+        return Ok(());
     }
     let path = LobbyAction::StreamStopped.path(lobby_id);
-    if let Err(e) = call::<()>(app, Method::POST, &path, None::<&()>).await {
-        warn!("[publish] stream-stopped not sent: {e:?}");
-    }
+    let told = call::<()>(app, Method::POST, &path, None::<&()>).await;
+    told.inspect_err(|e| warn!("[publish] stream-stopped not sent: {e:?}"))
 }
 
 impl VideoState {

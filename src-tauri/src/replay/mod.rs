@@ -3,9 +3,9 @@ pub mod parts;
 pub mod upload;
 pub mod youtube;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -13,10 +13,35 @@ use tokio::sync::Mutex;
 
 use crate::logging::{info, warn};
 use crate::race::lobby::RaceType;
-use crate::state::{read, wait_until, Activity, State};
+use crate::state::{change, read, wait_until, Activity, State};
 use crate::storage::{self, Folders};
 use crate::stream::{self, encoder::Encoder};
-use upload::{Ticket, UploadPhase};
+use upload::{Ticket, Upload, UploadError, UploadPhase};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayFailure {
+    DiskFull,
+    Unknown,
+}
+
+impl ReplayFailure {
+    fn of(error: &io::Error) -> Self {
+        if error.kind() == io::ErrorKind::StorageFull {
+            Self::DiskFull
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+pub fn failed(app: &AppHandle, lobby_id: &str, failure: ReplayFailure) {
+    change(app, |state| {
+        if let Some(race) = state.activity.race(lobby_id) {
+            race.replay_error = Some(failure);
+        }
+    });
+}
 
 const FILE_PREFIX: &str = "speedrace_";
 const KEPT_FOR: Duration = Duration::from_secs(7 * 86_400);
@@ -25,6 +50,9 @@ const KEPT_FOR: Duration = Duration::from_secs(7 * 86_400);
 pub struct Recording {
     pub user_id: String,
     pub lobby_id: String,
+    pub game_name: String,
+    pub category_name: Vec<String>,
+    pub created_at_ms: i64,
     pub file: PathBuf,
     pub upload: bool,
     pub encoder: Encoder,
@@ -61,6 +89,9 @@ fn new_recording(state: &State, lobby_id: &str, encoder: Encoder) -> Option<Reco
     Some(Recording {
         user_id: user.id.clone(),
         lobby_id: lobby.lobby_id.clone(),
+        game_name: lobby.game_name.clone(),
+        category_name: lobby.category_name.clone(),
+        created_at_ms: chrono::Utc::now().timestamp_millis(),
         file: Path::new(&state.settings.replay_dir).join(name),
         upload: is_ranked,
         encoder,
@@ -137,76 +168,90 @@ fn load_all(folders: &Folders) -> Vec<Recording> {
         .collect()
 }
 
+pub fn waiting(folders: &Folders, user_id: &str) -> Vec<Upload> {
+    let mut recordings = load_all(folders);
+    recordings.retain(|recording| recording.user_id == user_id && recording.upload);
+    recordings.sort_by_key(|recording| recording.created_at_ms);
+    recordings.iter().map(Upload::queued).collect()
+}
+
 pub async fn finish_recordings(app: AppHandle) {
     static TURN: Mutex<()> = Mutex::const_new(());
     let _turn = TURN.lock().await;
-    for lobby_id in unfinished(&app) {
+    let mut is_quota_reached = false;
+    for recording in unfinished(&app) {
+        let lobby_id = recording.lobby_id;
+        if is_quota_reached && recording.upload {
+            upload::enlist(&app, &lobby_id);
+            continue;
+        }
         if read(&app, |state| must_stop(state, &lobby_id)) {
             return;
         }
-        stream::stop_live(&app, &lobby_id).await;
+        let _ = stream::stop_live(&app, &lobby_id).await;
         tokio::select! {
             biased;
-            () = wait_until(&app, |state| must_stop(state, &lobby_id)) => return,
-            () = finish(&app, &lobby_id) => {}
+            () = wait_until(&app, |state| must_stop(state, &lobby_id)) => {
+                upload::requeue(&app, &lobby_id);
+                return;
+            }
+            is_refused = finish(&app, &lobby_id) => is_quota_reached |= is_refused,
         }
     }
 }
 
 fn must_stop(state: &State, lobby_id: &str) -> bool {
-    let is_other_awaited = state.upload.as_ref().is_some_and(|upload| {
-        upload.lobby_id != lobby_id && upload.phase == UploadPhase::Preparing
-    });
-    matches!(state.activity, Activity::Race(_)) || is_other_awaited
+    let is_other_awaited = state
+        .uploads
+        .iter()
+        .any(|upload| upload.lobby_id != lobby_id && upload.phase == UploadPhase::Preparing);
+    upload::is_paused(state) || is_other_awaited
 }
 
-fn unfinished(app: &AppHandle) -> Vec<String> {
-    let recordings = load_all(&app.state::<Folders>());
+fn unfinished(app: &AppHandle) -> Vec<Recording> {
+    let mut recordings = load_all(&app.state::<Folders>());
     read(app, |state| {
         let Some(account) = &state.account else {
             return Vec::new();
         };
-        let shown_id = state.upload.as_ref().map(|upload| upload.lobby_id.as_str());
-        let mut lobby_ids: Vec<String> = recordings
-            .into_iter()
-            .filter(|recording| recording.user_id == account.user.id)
-            .map(|recording| recording.lobby_id)
-            .collect();
-        lobby_ids.sort_by_key(|lobby_id| Some(lobby_id.as_str()) != shown_id);
-        lobby_ids
+        recordings.retain(|recording| recording.user_id == account.user.id);
+        recordings.sort_by_key(|recording| {
+            let mut queue = state.uploads.iter();
+            let place = queue.position(|upload| upload.lobby_id == recording.lobby_id);
+            (place.unwrap_or(usize::MAX), recording.created_at_ms)
+        });
+        recordings
     })
 }
 
-async fn finish(app: &AppHandle, lobby_id: &str) {
+async fn finish(app: &AppHandle, lobby_id: &str) -> bool {
+    upload::enlist(app, lobby_id);
+    let is_listed = read(app, |state| upload::of(state, lobby_id).is_some());
     upload::show(app, lobby_id, UploadPhase::Preparing);
     let Some(recording) = load(app, lobby_id) else {
         upload::hide(app, lobby_id);
-        return;
+        return false;
     };
     if !assemble::has_video(&recording) {
         warn!("recording {lobby_id} has no video left");
         upload::hide(app, lobby_id);
         forget(app, lobby_id);
-        return;
+        return false;
     }
     if let Err(e) = assemble::assemble(&recording).await {
         warn!("replay of {lobby_id} not assembled: {e}");
-        upload::show(app, lobby_id, UploadPhase::Failed);
-        return;
+        upload::fail(app, lobby_id, UploadError::Unknown);
+        return false;
     }
     let _ = fs::remove_dir_all(parts_folder(&recording));
-    let is_shown = read(app, |state| {
-        let shown = state.upload.as_ref();
-        shown.is_some_and(|upload| upload.lobby_id == lobby_id)
-    });
-    if !recording.upload && !is_shown {
+    if !recording.upload && !is_listed {
         forget(app, lobby_id);
-        return;
+        return false;
     }
     let phase = tokio::select! {
         biased;
-        () = wait_until(app, |state| upload::is_abandoned(state, lobby_id)) => {
-            Some(UploadPhase::Abandoned)
+        () = wait_until(app, |state| is_listed && upload::is_abandoned(state, lobby_id)) => {
+            Some(Ok(UploadPhase::Abandoned))
         }
         phase = upload::send(app, &recording) => phase,
     };
@@ -216,18 +261,23 @@ async fn finish(app: &AppHandle, lobby_id: &str) {
             upload::hide(app, lobby_id);
             forget(app, lobby_id);
         }
-        Some(UploadPhase::Done) => {
+        Some(Ok(UploadPhase::Done)) => {
             forget(app, lobby_id);
             if read(app, |state| state.settings.replay_delete_uploaded) {
                 let _ = storage::remove(&recording.file);
             }
             upload::show(app, lobby_id, UploadPhase::Done);
         }
-        Some(UploadPhase::Abandoned) => {
+        Some(Ok(UploadPhase::Abandoned)) => {
             edit(app, lobby_id, |recording| recording.upload = false);
         }
-        Some(phase) => upload::show(app, lobby_id, phase),
+        Some(Ok(phase)) => {
+            upload::show(app, lobby_id, phase);
+            return phase == UploadPhase::QuotaExhausted;
+        }
+        Some(Err(error)) => upload::fail(app, lobby_id, error),
     }
+    false
 }
 
 pub async fn remove_old(app: AppHandle) {

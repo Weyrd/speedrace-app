@@ -10,6 +10,7 @@ use tokio::task::JoinSet;
 
 use crate::clock::Clock;
 use crate::logging::{error, info};
+use crate::replay::upload;
 use crate::server::http::retry;
 use crate::server::split_files::{self, SplitFiles};
 use crate::splits::{run::Run, Engine, Source, SourceState, Update};
@@ -253,6 +254,8 @@ pub fn enter(app: &AppHandle, setup: TrainingSetup) {
             .tasks
             .spawn_on(load(app.clone(), setup), runtime.inner());
         state.activity = Activity::Training(Box::new(training));
+        state.closed_reason = None;
+        upload::prune(state);
     });
 }
 

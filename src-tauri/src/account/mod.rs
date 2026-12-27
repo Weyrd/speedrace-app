@@ -11,6 +11,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::task::JoinSet;
 
 use crate::logging::{error, info};
+use crate::replay;
 use crate::server::http::{call_signed_out, ApiError};
 use crate::server::socket;
 use crate::state::{change, read, Activity, Blocked, Connection};
@@ -79,6 +80,7 @@ pub fn sign_in(app: &AppHandle, saved: SavedAccount) {
     let (attempts, new_attempts) = unbounded_channel();
     let sending = send::follow(app.clone(), saved.user.id.clone(), new_attempts);
     let connection = socket::run(app.clone());
+    let uploads = replay::waiting(&app.state::<Folders>(), &saved.user.id);
     change(app, |state| {
         let mut tasks = JoinSet::new();
         tasks.spawn_on(sending, runtime.inner());
@@ -87,6 +89,7 @@ pub fn sign_in(app: &AppHandle, saved: SavedAccount) {
         state.blocked = None;
         state.connection = Connection::default();
         state.activity = Activity::Nothing;
+        state.uploads = uploads;
         state.account = Some(Account {
             user: saved.user,
             tokens: saved.tokens,
@@ -96,13 +99,14 @@ pub fn sign_in(app: &AppHandle, saved: SavedAccount) {
     });
 }
 
-pub fn sign_out(app: &AppHandle, why: SignOut) {
+pub fn sign_out(app: &AppHandle, why: SignOut) -> io::Result<()> {
     let account = change(app, |state| {
         state.activity = Activity::Nothing;
         state.connection = Connection::default();
-        state.upload = None;
+        state.uploads.clear();
         state.waiting_attempts = 0;
         state.ended_training_id = None;
+        state.closed_reason = None;
         match why {
             SignOut::ByPlayer => state.blocked = None,
             SignOut::Banned => state.blocked = Some(Blocked::Banned),
@@ -111,9 +115,10 @@ pub fn sign_out(app: &AppHandle, why: SignOut) {
         state.account.take()
     });
     let Some(account) = account else {
-        return;
+        return Ok(());
     };
-    save(app);
+    let forgotten =
+        write_file(app).inspect_err(|e| error!("account not forgotten on this computer: {e}"));
     info!("signed out: {why:?}");
     if why == SignOut::ByPlayer {
         let app = app.clone();
@@ -126,6 +131,7 @@ pub fn sign_out(app: &AppHandle, why: SignOut) {
                 call_signed_out(&app, Method::POST, path, Some(&body)).await;
         });
     }
+    forgotten
 }
 
 fn load(folders: &Folders) -> Option<SavedAccount> {

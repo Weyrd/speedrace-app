@@ -60,8 +60,8 @@ fn login(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn logout(app: AppHandle) {
-    account::sign_out(&app, SignOut::ByPlayer);
+fn logout(app: AppHandle) -> Result<(), String> {
+    account::sign_out(&app, SignOut::ByPlayer).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -75,8 +75,8 @@ async fn publish(app: AppHandle, lobby_id: String) -> Result<(), StreamError> {
 }
 
 #[tauri::command]
-async fn stop_stream(app: AppHandle, lobby_id: String) {
-    stream::stop_live(&app, &lobby_id).await;
+async fn stop_stream(app: AppHandle, lobby_id: String) -> Result<(), String> {
+    stream::stop_live(&app, &lobby_id).await
 }
 
 #[tauri::command]
@@ -96,13 +96,13 @@ fn leave_result(app: AppHandle) {
 }
 
 #[tauri::command]
-fn abandon_upload(app: AppHandle) {
-    upload::abandon(&app);
+fn abandon_upload(app: AppHandle, lobby_id: String) -> Result<(), String> {
+    upload::abandon(&app, &lobby_id)
 }
 
 #[tauri::command]
-fn retry_upload(app: AppHandle) {
-    upload::try_again(&app);
+fn retry_upload(app: AppHandle, lobby_id: String) -> Result<(), String> {
+    upload::try_again(&app, &lobby_id)
 }
 
 #[tauri::command]

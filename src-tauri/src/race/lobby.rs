@@ -3,9 +3,10 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::server::http::{call, ApiError};
+use crate::server::messages::known_or_none;
 use crate::server::split_files::WantedSplits;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RaceType {
     #[default]
@@ -21,6 +22,28 @@ pub enum PlayerStatus {
     InProgress,
     Finished,
     Forfeited,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForfeitCause {
+    AdminForced,
+    Disconnected,
+    StreamStopped,
+    AutosplitLost,
+    SplitsInvalid,
+    Kicked,
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LobbyClosedReason {
+    Left,
+    Deleted,
+    DeletedByReferee,
+    Kicked,
+    DeletedByAdmin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -66,6 +89,8 @@ pub struct PlayerResult {
     pub finish_position: Option<u32>,
     #[serde(default)]
     pub bingo: Option<BingoResult>,
+    #[serde(default, deserialize_with = "known_or_none")]
+    pub cause: Option<ForfeitCause>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

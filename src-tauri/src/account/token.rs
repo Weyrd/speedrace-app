@@ -46,8 +46,12 @@ pub async fn renew(app: &AppHandle, refused: Tokens) -> Result<(), ApiError> {
             }
             Err(e) => {
                 match e.code() {
-                    Some(ErrorCode::AccountBanned) => sign_out(&app, SignOut::Banned),
-                    Some(_) if !e.is_temporary() => sign_out(&app, SignOut::Refused),
+                    Some(ErrorCode::AccountBanned) => {
+                        let _ = sign_out(&app, SignOut::Banned);
+                    }
+                    Some(_) if !e.is_temporary() => {
+                        let _ = sign_out(&app, SignOut::Refused);
+                    }
                     _ => {}
                 }
                 Err(e)

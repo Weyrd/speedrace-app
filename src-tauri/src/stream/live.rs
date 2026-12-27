@@ -13,10 +13,10 @@ use super::encoder::{self, Encoder};
 use super::ffmpeg::{self, Ffmpeg, Progress, Tail};
 use super::ffmpeg_args::{self, LiveArgs, ReplayArgs};
 use super::sources::CaptureSource;
-use super::{overlay, preview, tell_stopped, StreamError, StreamStatus};
+use super::{overlay, preview, tell_stopped, StreamError, StreamFailure, StreamStatus};
 use crate::logging::{info, warn};
 use crate::race::Stage;
-use crate::replay::{self, parts, Recording};
+use crate::replay::{self, parts, Recording, ReplayFailure};
 use crate::settings::Settings;
 use crate::state::{change, read, wait_until};
 
@@ -112,6 +112,7 @@ impl Job {
             warn!("[ffmpeg] ended, was live: {was_live}, {error:?}");
             if self.recording.is_some() && is_disk_full(&tail) {
                 warn!("[replay] disk full, live goes on without replay");
+                replay::failed(&self.app, &self.lobby_id, ReplayFailure::DiskFull);
                 self.drop_recording();
                 continue;
             }
@@ -131,7 +132,8 @@ impl Job {
             }
             relaunches += 1;
             if relaunches > RELAUNCHES || !self.is_reconnecting() {
-                self.lost().await;
+                let failure = stream_failure(&error, self.encoder, &tail);
+                self.lost(failure).await;
                 return None;
             }
             info!("[ffmpeg] relaunch {relaunches}/{RELAUNCHES}");
@@ -172,7 +174,7 @@ impl Job {
         })
     }
 
-    async fn lost(mut self) {
+    async fn lost(mut self, failure: StreamFailure) {
         self.drop_recording();
         if let Some(capture) = self.capture.take() {
             capture.close().await;
@@ -180,12 +182,15 @@ impl Job {
         let was_waiting = change(&self.app, |state| {
             let race = state.activity.race(&self.lobby_id)?;
             let stage = race.stage();
+            if matches!(race.stream, StreamStatus::Live | StreamStatus::Reconnecting) {
+                race.stream_error = Some(failure);
+            }
             race.stream = StreamStatus::Off;
             Some(stage == Stage::Waiting)
         });
-        warn!("[stream] lost");
+        warn!("[stream] lost: {failure:?}");
         if was_waiting == Some(true) {
-            tell_stopped(&self.app, &self.lobby_id).await;
+            let _ = tell_stopped(&self.app, &self.lobby_id).await;
         }
     }
 
@@ -217,7 +222,8 @@ impl Job {
             .debug_stream
             .then(|| preview::of_live(&self.app));
         let shown = shown.flatten();
-        let part = self.recording.as_ref().and_then(parts::prepare);
+        let recording = self.recording.as_ref();
+        let part = recording.and_then(|recording| parts::prepare(&self.app, recording));
         let folder = self.recording.as_ref().map(replay::parts_folder);
         let replay = part.zip(folder.as_deref());
         let args = ffmpeg_args::live(&LiveArgs {
@@ -355,4 +361,22 @@ impl Watched<'_> {
 fn is_disk_full(tail: &[String]) -> bool {
     tail.iter()
         .any(|line| line.contains("No space left on device"))
+}
+
+fn is_connection_lost(tail: &[String]) -> bool {
+    const SIGNS: [&str; 2] = ["Failed to resolve hostname", "Connection to tcp://"];
+    let is_sign = |line: &String| SIGNS.iter().any(|sign| line.contains(sign));
+    tail.iter().any(is_sign)
+}
+
+fn stream_failure(error: &StreamError, encoder: Encoder, tail: &[String]) -> StreamFailure {
+    match error {
+        StreamError::CaptureFailed(_) => StreamFailure::SourceLost,
+        StreamError::FfmpegMissing(_)
+        | StreamError::FfmpegSpawn(_)
+        | StreamError::FfmpegRejectedArgs(_) => StreamFailure::EncoderStopped,
+        _ if encoder::is_missing(encoder, tail) => StreamFailure::EncoderStopped,
+        _ if is_connection_lost(tail) => StreamFailure::ConnectionLost,
+        _ => StreamFailure::Unknown,
+    }
 }

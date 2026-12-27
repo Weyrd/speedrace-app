@@ -15,10 +15,7 @@ use tokio::task::JoinSet;
 
 use crate::clock::{self, Clock};
 use crate::logging::{info, warn};
-use crate::replay::{
-    self,
-    upload::{Upload, UploadPhase},
-};
+use crate::replay::{self, upload, ReplayFailure};
 use crate::server::http::{call, ApiError, ErrorCode, LobbyAction};
 use crate::server::messages::LobbyStart;
 use crate::server::socket::read_again;
@@ -28,10 +25,10 @@ use crate::splits::{
     Engine, Source, SourceState, Update,
 };
 use crate::state::{change, changes, read, Activity, State};
-use crate::stream::{self, encoder::Encoder, StreamStatus};
+use crate::stream::{self, encoder::Encoder, StreamFailure, StreamStatus};
 use crate::window;
 use counters::{Counters, Sample};
-use lobby::{Lobby, PlayerResult, PlayerStatus, RaceType};
+use lobby::{Lobby, LobbyClosedReason, PlayerResult, PlayerStatus, RaceType};
 use outbox::{Message, Outbox};
 
 const LOBBY_CHECK: Duration = Duration::from_secs(10);
@@ -49,8 +46,11 @@ pub struct Race {
     pub starts_at_ms: Option<i64>,
     pub countdown_at_ms: Option<i64>,
     pub stream: StreamStatus,
+    pub stream_error: Option<StreamFailure>,
     pub failed_encoder: Option<Encoder>,
     pub recorded: bool,
+    pub replay_error: Option<ReplayFailure>,
+    pub autosplitter_failed: bool,
     pub resumed: bool,
     had_livesplit: bool,
     pub segments: Vec<String>,
@@ -69,8 +69,11 @@ pub struct Race {
 #[derive(Clone, Debug)]
 pub struct RaceResult {
     pub lobby_id: String,
+    pub code: String,
+    pub race_type: RaceType,
     pub result: PlayerResult,
     pub recorded: bool,
+    pub replay_error: Option<ReplayFailure>,
 }
 
 impl Race {
@@ -81,8 +84,11 @@ impl Race {
             lobby,
             countdown_at_ms: None,
             stream: StreamStatus::Off,
+            stream_error: None,
             failed_encoder: None,
             recorded: false,
+            replay_error: None,
+            autosplitter_failed: false,
             resumed: false,
             had_livesplit: false,
             segments: Vec::new(),
@@ -155,6 +161,7 @@ impl Race {
 
     fn load(&mut self, files: &SplitFiles) {
         self.segments = files.segments.clone();
+        self.autosplitter_failed = files.autosplitter_failed;
         self.sent = vec![None; files.segments.len()];
         self.sources = SourceState::both(files.segments.len());
         self.counters = Counters::new(files.counters.clone());
@@ -407,7 +414,9 @@ fn place(app: &AppHandle, state: &mut State, lobby: Lobby, recorded: bool) -> bo
             runtime.inner(),
         );
     }
+    upload::pause(state, &race.lobby.lobby_id);
     state.activity = Activity::Race(Box::new(race));
+    state.closed_reason = None;
     true
 }
 
@@ -561,19 +570,24 @@ pub fn started(app: &AppHandle, start: LobbyStart) {
 
 pub fn show_result(app: &AppHandle, lobby_id: &str, result: PlayerResult) {
     let is_finished = result.player_status == PlayerStatus::Finished;
+    let recording = replay::load(app, lobby_id);
     let is_shown = change(app, |state| {
         let Some(race) = state.activity.race(lobby_id) else {
             return false;
         };
         let recorded = race.recorded;
-        let is_uploaded = recorded && is_finished && race.lobby.race_type == RaceType::Ranked;
+        let race_type = race.lobby.race_type;
+        let is_uploaded = recorded && is_finished && race_type == RaceType::Ranked;
         let shown = RaceResult {
             lobby_id: lobby_id.to_string(),
+            code: race.lobby.code.clone(),
+            race_type,
             result,
             recorded,
+            replay_error: race.replay_error,
         };
         state.activity = Activity::Result(shown);
-        state.upload = is_uploaded.then(|| Upload::preparing(lobby_id));
+        upload::put_first(state, lobby_id, recording.filter(|_| is_uploaded));
         true
     });
     if !is_shown {
@@ -586,11 +600,12 @@ pub fn show_result(app: &AppHandle, lobby_id: &str, result: PlayerResult) {
     read_again(app);
 }
 
-pub fn closed(app: &AppHandle, lobby_id: &str) {
+pub fn closed(app: &AppHandle, lobby_id: &str, reason: Option<LobbyClosedReason>) {
     let was_shown = change(app, |state| {
         let was_shown = state.activity.is_race(lobby_id);
         if was_shown {
             state.activity = Activity::Nothing;
+            state.closed_reason = reason;
         }
         was_shown
     });
@@ -631,15 +646,10 @@ pub fn leave_result(app: &AppHandle) {
         let Activity::Result(result) = &state.activity else {
             return;
         };
-        let is_uploading = state.upload.as_ref().is_some_and(|upload| {
-            upload.lobby_id == result.lobby_id
-                && matches!(
-                    upload.phase,
-                    UploadPhase::Preparing | UploadPhase::Uploading | UploadPhase::Processing
-                )
-        });
-        if !is_uploading {
+        let shown = upload::of(state, &result.lobby_id);
+        if !shown.is_some_and(|upload| upload.phase.is_active()) {
             state.activity = Activity::Nothing;
+            upload::prune(state);
         }
     });
 }

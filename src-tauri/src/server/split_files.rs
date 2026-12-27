@@ -29,6 +29,7 @@ pub struct SplitFiles {
     pub segments: Vec<String>,
     pub autosplitter_settings: String,
     pub wasm: Option<Vec<u8>>,
+    pub autosplitter_failed: bool,
     pub counters: Vec<CounterConfig>,
 }
 
@@ -122,6 +123,7 @@ pub async fn load(app: &AppHandle, wanted: &WantedSplits) -> Option<SplitFiles> 
         counters.len(),
     );
     Some(SplitFiles {
+        autosplitter_failed: wanted.autosplitter_updated_at_ms.is_some() && wasm.is_none(),
         wasm,
         counters,
         ..splits

@@ -4,19 +4,22 @@ use std::time::Duration;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use super::youtube::{self, YoutubeError};
-use super::{edit, finish_recordings, Recording};
+use super::{assemble, edit, finish_recordings, forget, load, Recording};
 use crate::logging::{info, warn};
-use crate::server::http::{call, retry, ApiError, ErrorCode, LobbyAction};
-use crate::state::{change, State};
+use crate::server::http::{
+    call, retry, ApiError, ErrorCode, LobbyAction, FIRST_DELAY, LONGEST_DELAY,
+};
+use crate::state::{change, read, Activity, State};
 
 const BACK_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UploadPhase {
+    Queued,
     Preparing,
     Uploading,
     Processing,
@@ -26,22 +29,56 @@ pub enum UploadPhase {
     Abandoned,
 }
 
+impl UploadPhase {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Preparing | Self::Uploading | Self::Processing)
+    }
+
+    pub fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Abandoned)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadError {
+    NoConnection,
+    Refused,
+    VideoNotFound,
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Upload {
     pub lobby_id: String,
+    pub game_name: String,
+    pub category_name: Vec<String>,
+    pub recorded_at_ms: i64,
     pub phase: UploadPhase,
     pub sent_bytes: u64,
     pub total_bytes: u64,
+    pub error: Option<UploadError>,
 }
 
 impl Upload {
-    pub fn preparing(lobby_id: &str) -> Self {
+    pub fn queued(recording: &Recording) -> Self {
         Self {
-            lobby_id: lobby_id.to_string(),
-            phase: UploadPhase::Preparing,
+            lobby_id: recording.lobby_id.clone(),
+            game_name: recording.game_name.clone(),
+            category_name: recording.category_name.clone(),
+            recorded_at_ms: recording.created_at_ms,
+            phase: UploadPhase::Queued,
             sent_bytes: 0,
             total_bytes: 0,
+            error: None,
         }
+    }
+
+    fn queue(&mut self) {
+        self.phase = UploadPhase::Queued;
+        self.sent_bytes = 0;
+        self.total_bytes = 0;
+        self.error = None;
     }
 }
 
@@ -51,11 +88,80 @@ pub struct Ticket {
     pub resumable_url: String,
 }
 
+pub fn is_paused(state: &State) -> bool {
+    matches!(state.activity, Activity::Race(_))
+}
+
+pub fn of<'a>(state: &'a State, lobby_id: &str) -> Option<&'a Upload> {
+    state
+        .uploads
+        .iter()
+        .find(|upload| upload.lobby_id == lobby_id)
+}
+
+fn shown_lobby(state: &State) -> Option<&str> {
+    match &state.activity {
+        Activity::Result(result) => Some(&result.lobby_id),
+        _ => None,
+    }
+}
+
+pub fn prune(state: &mut State) {
+    let mut uploads = std::mem::take(&mut state.uploads);
+    let shown = shown_lobby(state);
+    uploads.retain(|upload| !upload.phase.is_over() || shown == Some(upload.lobby_id.as_str()));
+    state.uploads = uploads;
+}
+
+pub fn pause(state: &mut State, raced_lobby_id: &str) {
+    state
+        .uploads
+        .retain(|upload| upload.lobby_id != raced_lobby_id && !upload.phase.is_over());
+    for upload in &mut state.uploads {
+        if upload.phase.is_active() {
+            upload.queue();
+        }
+    }
+}
+
+pub fn put_first(state: &mut State, lobby_id: &str, recording: Option<Recording>) {
+    state.uploads.retain(|upload| upload.lobby_id != lobby_id);
+    if let Some(recording) = recording {
+        let upload = Upload {
+            phase: UploadPhase::Preparing,
+            ..Upload::queued(&recording)
+        };
+        state.uploads.insert(0, upload);
+    }
+    prune(state);
+}
+
+pub(super) fn enlist(app: &AppHandle, lobby_id: &str) {
+    let is_known = read(app, |state| {
+        of(state, lobby_id).is_some() || shown_lobby(state) == Some(lobby_id)
+    });
+    if is_known {
+        return;
+    }
+    if let Some(recording) = load(app, lobby_id).filter(|recording| recording.upload) {
+        change(app, |state| state.uploads.push(Upload::queued(&recording)));
+    }
+}
+
 fn update(app: &AppHandle, lobby_id: &str, f: impl FnOnce(&mut Upload)) {
     change(app, |state| {
-        let shown = state.upload.as_mut();
-        if let Some(upload) = shown.filter(|upload| upload.lobby_id == lobby_id) {
+        let mut uploads = state.uploads.iter_mut();
+        if let Some(upload) = uploads.find(|upload| upload.lobby_id == lobby_id) {
             f(upload);
+        }
+        prune(state);
+    });
+}
+
+pub(super) fn requeue(app: &AppHandle, lobby_id: &str) {
+    update(app, lobby_id, |upload| {
+        if upload.phase.is_active() {
+            upload.queue();
         }
     });
 }
@@ -64,21 +170,30 @@ pub(super) fn show(app: &AppHandle, lobby_id: &str, phase: UploadPhase) {
     update(app, lobby_id, |upload| {
         if upload.phase != UploadPhase::Abandoned {
             upload.phase = phase;
+            upload.error = None;
+        }
+    });
+}
+
+pub(super) fn fail(app: &AppHandle, lobby_id: &str, error: UploadError) {
+    update(app, lobby_id, |upload| {
+        if upload.phase != UploadPhase::Abandoned {
+            upload.phase = UploadPhase::Failed;
+            upload.error = Some(error);
         }
     });
 }
 
 pub(super) fn hide(app: &AppHandle, lobby_id: &str) {
     change(app, |state| {
-        state.upload.take_if(|upload| upload.lobby_id == lobby_id);
+        state.uploads.retain(|upload| upload.lobby_id != lobby_id);
     });
 }
 
 pub(super) fn is_abandoned(state: &State, lobby_id: &str) -> bool {
-    state
-        .upload
-        .as_ref()
-        .is_some_and(|upload| upload.lobby_id == lobby_id && upload.phase == UploadPhase::Abandoned)
+    let is_pending =
+        of(state, lobby_id).is_some_and(|upload| upload.phase != UploadPhase::Abandoned);
+    state.account.is_some() && !is_pending
 }
 
 async fn from_back<T>(result: impl Future<Output = Result<T, ApiError>>) -> Result<T, ApiError> {
@@ -110,19 +225,48 @@ async fn complete(
         upload_ticket: ticket,
         video_id,
     };
-    from_back(retry(|| async {
-        let answer = call(app, Method::POST, &path, Some(&body)).await;
-        answer.map_err(|e| match e.code() {
-            Some(ErrorCode::UploadVideoNotFound | ErrorCode::RaceHistoryNotFound) => {
-                ApiError::Unreachable
-            }
-            _ => e,
-        })
-    }))
-    .await
+    let deadline = Instant::now() + BACK_LIMIT;
+    let mut delay = FIRST_DELAY;
+    let mut last = ApiError::Unreachable;
+    loop {
+        let request = call::<()>(app, Method::POST, &path, Some(&body));
+        let Ok(answer) = timeout_at(deadline, request).await else {
+            return Err(last);
+        };
+        let Err(e) = answer else {
+            return Ok(());
+        };
+        if !is_worth_completing_again(&e) {
+            return Err(e);
+        }
+        last = e;
+        if timeout_at(deadline, sleep(delay)).await.is_err() {
+            return Err(last);
+        }
+        delay = (delay * 2).min(LONGEST_DELAY);
+    }
 }
 
-fn after_refusal(e: &ApiError) -> Option<UploadPhase> {
+fn is_worth_completing_again(e: &ApiError) -> bool {
+    let is_not_known_yet = matches!(
+        e.code(),
+        Some(ErrorCode::UploadVideoNotFound | ErrorCode::RaceHistoryNotFound)
+    );
+    e.is_temporary() || is_not_known_yet
+}
+
+fn upload_error(e: &ApiError) -> UploadError {
+    match e {
+        ApiError::Unreachable => UploadError::NoConnection,
+        ApiError::Unreadable => UploadError::Unknown,
+        ApiError::Refused { .. } if e.code() == Some(ErrorCode::UploadVideoNotFound) => {
+            UploadError::VideoNotFound
+        }
+        ApiError::Refused { .. } => UploadError::Refused,
+    }
+}
+
+fn after_refusal(e: &ApiError) -> Option<Result<UploadPhase, UploadError>> {
     match e.code() {
         Some(
             ErrorCode::UploadNotEligible
@@ -132,16 +276,20 @@ fn after_refusal(e: &ApiError) -> Option<UploadPhase> {
             | ErrorCode::RaceHistoryNotFound,
         ) => None,
         Some(ErrorCode::UploadQuotaInsufficient | ErrorCode::YoutubeQuotaExhausted) => {
-            Some(UploadPhase::QuotaExhausted)
+            Some(Ok(UploadPhase::QuotaExhausted))
         }
-        _ => Some(UploadPhase::Failed),
+        _ => Some(Err(upload_error(e))),
     }
 }
 
-pub async fn send(app: &AppHandle, recording: &Recording) -> Option<UploadPhase> {
+pub async fn send(
+    app: &AppHandle,
+    recording: &Recording,
+) -> Option<Result<UploadPhase, UploadError>> {
     let lobby_id = &recording.lobby_id;
     let mut kept_ticket = recording.ticket.clone();
     let mut sent_video = None;
+    let mut error = UploadError::Unknown;
     for fresh in [false, true] {
         let ticket = match kept_ticket.take() {
             Some(ticket) => ticket,
@@ -161,20 +309,38 @@ pub async fn send(app: &AppHandle, recording: &Recording) -> Option<UploadPhase>
                     warn!("upload address of {lobby_id} expired");
                     continue;
                 }
-                Err(YoutubeError::Failed) => break,
+                Err(failure) => {
+                    error = failure.into();
+                    break;
+                }
             },
         };
         show(app, lobby_id, UploadPhase::Processing);
         match complete(app, lobby_id, &ticket.upload_ticket, &video_id).await {
-            Ok(()) => return Some(UploadPhase::Done),
+            Ok(()) => return Some(Ok(UploadPhase::Done)),
             Err(e) if e.code() == Some(ErrorCode::UploadTicketInvalid) => {
                 warn!("upload ticket of {lobby_id} expired");
                 sent_video = Some(video_id);
+                error = UploadError::Refused;
             }
-            Err(_) => break,
+            Err(e) => {
+                error = upload_error(&e);
+                break;
+            }
         }
     }
-    Some(UploadPhase::Failed)
+    Some(Err(error))
+}
+
+impl From<YoutubeError> for UploadError {
+    fn from(error: YoutubeError) -> Self {
+        match error {
+            YoutubeError::NoConnection => Self::NoConnection,
+            YoutubeError::Refused => Self::Refused,
+            YoutubeError::FileMissing => Self::VideoNotFound,
+            YoutubeError::AddressExpired | YoutubeError::Failed => Self::Unknown,
+        }
+    }
 }
 
 async fn send_video(
@@ -197,48 +363,68 @@ async fn send_video(
     Ok(video_id)
 }
 
-pub fn abandon(app: &AppHandle) {
-    let lobby_id = change(app, |state| {
-        let upload = state.upload.as_mut()?;
-        let can_stop = matches!(
-            upload.phase,
-            UploadPhase::Preparing | UploadPhase::Uploading
-        );
-        if !can_stop {
-            return None;
-        }
+pub fn abandon(app: &AppHandle, lobby_id: &str) -> Result<(), String> {
+    let is_abandoned = change(app, |state| {
+        let mut uploads = state.uploads.iter_mut();
+        let upload = uploads.find(|upload| upload.lobby_id == lobby_id);
+        let can_stop = upload.filter(|upload| {
+            matches!(
+                upload.phase,
+                UploadPhase::Queued | UploadPhase::Preparing | UploadPhase::Uploading
+            )
+        });
+        let Some(upload) = can_stop else {
+            return false;
+        };
         upload.phase = UploadPhase::Abandoned;
-        Some(upload.lobby_id.clone())
+        prune(state);
+        true
     });
-    if let Some(lobby_id) = lobby_id {
-        edit(app, &lobby_id, |recording| recording.upload = false);
+    if !is_abandoned {
+        return Err("no upload to abandon".to_string());
     }
+    edit(app, lobby_id, |recording| recording.upload = false);
+    Ok(())
 }
 
-pub fn try_again(app: &AppHandle) {
-    let lobby_id = change(app, |state| {
-        let upload = state.upload.as_mut()?;
-        let can_retry = matches!(
-            upload.phase,
-            UploadPhase::Failed | UploadPhase::QuotaExhausted | UploadPhase::Abandoned
-        );
-        if !can_retry {
-            return None;
-        }
-        *upload = Upload::preparing(&upload.lobby_id);
-        Some(upload.lobby_id.clone())
+pub fn try_again(app: &AppHandle, lobby_id: &str) -> Result<(), String> {
+    let can_retry = read(app, |state| {
+        of(state, lobby_id).is_some_and(|upload| {
+            matches!(
+                upload.phase,
+                UploadPhase::Failed | UploadPhase::QuotaExhausted | UploadPhase::Abandoned
+            )
+        })
     });
-    let Some(lobby_id) = lobby_id else {
-        return;
-    };
-    if !edit(app, &lobby_id, |recording| recording.upload = true) {
-        hide(app, &lobby_id);
+    if !can_retry {
+        return Err("no upload to retry".to_string());
     }
+    let has_video = load(app, lobby_id).is_some_and(|recording| assemble::has_video(&recording));
+    if !has_video {
+        hide(app, lobby_id);
+        forget(app, lobby_id);
+        return Err("the recording is gone".to_string());
+    }
+    edit(app, lobby_id, |recording| recording.upload = true);
     change(app, |state| {
+        queue_again(state, lobby_id);
         if let Some(account) = &mut state.account {
             let runtime = tauri::async_runtime::handle();
             let work = finish_recordings(app.clone());
             account.tasks.spawn_on(work, runtime.inner());
         }
     });
+    Ok(())
+}
+
+fn queue_again(state: &mut State, lobby_id: &str) {
+    for upload in &mut state.uploads {
+        if upload.lobby_id == lobby_id || upload.phase == UploadPhase::QuotaExhausted {
+            upload.queue();
+        }
+    }
+    let mut uploads = std::mem::take(&mut state.uploads);
+    let shown = shown_lobby(state);
+    uploads.sort_by_key(|upload| shown != Some(upload.lobby_id.as_str()));
+    state.uploads = uploads;
 }

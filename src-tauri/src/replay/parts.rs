@@ -6,7 +6,7 @@ use tauri::AppHandle;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::{parts_folder, save, Recording};
+use super::{failed, parts_folder, save, Recording, ReplayFailure};
 use crate::logging::warn;
 use crate::state::{change, read, Activity};
 use crate::storage;
@@ -62,12 +62,13 @@ fn next_part(recording: &Recording) -> u32 {
     recording.parts_started_at_ms.len() as u32
 }
 
-pub fn prepare(recording: &Recording) -> Option<u32> {
+pub fn prepare(app: &AppHandle, recording: &Recording) -> Option<u32> {
     let part = next_part(recording);
     match clear(&parts_folder(recording), part) {
         Ok(()) => Some(part),
         Err(e) => {
             warn!("no replay for this launch: {e}");
+            failed(app, &recording.lobby_id, ReplayFailure::of(&e));
             None
         }
     }
@@ -142,11 +143,13 @@ pub async fn record(app: &AppHandle, recording: &mut Recording, mut ended: onesh
 fn write(app: &AppHandle, recording: &Recording) {
     if let Err(e) = save(app, recording) {
         warn!("recording {} not saved: {e}", recording.lobby_id);
+        failed(app, &recording.lobby_id, ReplayFailure::of(&e));
         return;
     }
     change(app, |state| {
         if let Some(race) = state.activity.race(&recording.lobby_id) {
             race.recorded = true;
+            race.replay_error = None;
         }
     });
 }

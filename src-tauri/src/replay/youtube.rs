@@ -1,4 +1,4 @@
-use std::io::SeekFrom;
+use std::io::{ErrorKind, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +17,9 @@ const MOST_FAILURES: u32 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum YoutubeError {
     AddressExpired,
+    FileMissing,
+    NoConnection,
+    Refused,
     Failed,
 }
 
@@ -36,15 +39,19 @@ pub async fn send_file(
     file: &Path,
     on_progress: impl Fn(u64, u64),
 ) -> Result<String, YoutubeError> {
-    let failed = |e: &dyn std::fmt::Display| {
+    let not_sent = |error: YoutubeError, e: &dyn std::fmt::Display| {
         warn!("replay not sent: {e}");
-        YoutubeError::Failed
+        error
     };
+    let failed = |e: &dyn std::fmt::Display| not_sent(YoutubeError::Failed, e);
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| failed(&e))?;
-    let mut file = File::open(file).await.map_err(|e| failed(&e))?;
+    let mut file = File::open(file).await.map_err(|e| match e.kind() {
+        ErrorKind::NotFound => not_sent(YoutubeError::FileMissing, &e),
+        _ => failed(&e),
+    })?;
     let total = file.metadata().await.map_err(|e| failed(&e))?.len();
     let mut received = None;
     let mut failures = 0;
@@ -56,7 +63,7 @@ pub async fn send_file(
             }
             None => None,
         };
-        let problem = match put(&client, url, chunk, total).await {
+        let (error, problem) = match put(&client, url, chunk, total).await {
             Ok(Answer::Complete(video_id)) => return Ok(video_id),
             Ok(Answer::Expired) => return Err(YoutubeError::AddressExpired),
             Ok(Answer::Received(next)) if next < total && received.is_none_or(|at| next > at) => {
@@ -69,12 +76,15 @@ pub async fn send_file(
                 received = Some(next);
                 continue;
             }
-            Ok(Answer::Received(next)) => format!("stuck at {next} of {total} bytes"),
+            Ok(Answer::Received(next)) => (
+                YoutubeError::Failed,
+                format!("stuck at {next} of {total} bytes"),
+            ),
             Err(problem) => problem,
         };
         failures += 1;
         if failures > MOST_FAILURES {
-            return Err(failed(&problem));
+            return Err(not_sent(error, &problem));
         }
         tokio::time::sleep(Duration::from_secs(1 << failures)).await;
         received = None;
@@ -93,7 +103,7 @@ async fn put(
     url: &str,
     chunk: Option<(u64, Vec<u8>)>,
     total: u64,
-) -> Result<Answer, String> {
+) -> Result<Answer, (YoutubeError, String)> {
     let request = client.put(url).timeout(CHUNK_LIMIT);
     let request = match chunk {
         Some((start, bytes)) => {
@@ -109,7 +119,7 @@ async fn put(
     let response = request
         .send()
         .await
-        .map_err(|e| e.without_url().to_string())?;
+        .map_err(|e| (YoutubeError::NoConnection, e.without_url().to_string()))?;
     match response.status() {
         StatusCode::PERMANENT_REDIRECT => Ok(Answer::Received(received_bytes(&response))),
         StatusCode::NOT_FOUND | StatusCode::GONE => Ok(Answer::Expired),
@@ -117,10 +127,17 @@ async fn put(
             let video: UploadedVideo = response
                 .json()
                 .await
-                .map_err(|e| e.without_url().to_string())?;
+                .map_err(|e| (YoutubeError::Failed, e.without_url().to_string()))?;
             Ok(Answer::Complete(video.id))
         }
-        status => Err(format!("YouTube answered {status}")),
+        status => {
+            let error = if status.is_client_error() {
+                YoutubeError::Refused
+            } else {
+                YoutubeError::Failed
+            };
+            Err((error, format!("YouTube answered {status}")))
+        }
     }
 }
 
