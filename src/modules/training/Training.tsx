@@ -15,7 +15,7 @@ export function Training({ training }: { training: TrainingView }) {
   const running = training.attempt !== null && !training.attempt.finished;
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto pb-4">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto pb-4">
       <TrainingCard training={training} />
       <Body training={training} />
       <div className="mt-auto flex shrink-0 flex-col gap-3 px-5">

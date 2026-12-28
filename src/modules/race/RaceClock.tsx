@@ -1,3 +1,4 @@
+import { ClockText } from "../../components/ClockText";
 import { frameClock, useNow } from "../../hooks/useNow";
 import { formatTime } from "../../lib/formatTime";
 
@@ -17,7 +18,9 @@ export function RaceClock({
       <span
         className={`font-display text-6xl leading-none font-extrabold tabular-nums transition-colors ${negative ? "text-sdr-text-muted" : "text-sdr-text-primary"}`}
       >
-        {(negative ? "-" : "") + formatTime(Math.abs(elapsed))}
+        <ClockText
+          text={(negative ? "-" : "") + formatTime(Math.abs(elapsed))}
+        />
       </span>
     </div>
   );

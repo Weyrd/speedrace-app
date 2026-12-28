@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { ClockText } from "../../components/ClockText";
 import { formatTime } from "../../lib/formatTime";
 import { cn } from "../../lib/utils";
 import {
@@ -19,7 +20,7 @@ export function BingoResult({ bingo }: { bingo: BingoResultData }) {
           lost ? "text-sdr-text-muted" : "text-sdr-text-primary",
         )}
       >
-        {formatTime(bingo.duration_ms)}
+        <ClockText text={formatTime(bingo.duration_ms)} />
       </span>
 
       <span

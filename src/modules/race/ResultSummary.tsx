@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { ClockText } from "../../components/ClockText";
 import { formatTime } from "../../lib/formatTime";
 import { cn } from "../../lib/utils";
 
@@ -34,7 +35,7 @@ export function ResultSummary({
             finished ? "text-sdr-text-primary" : "text-sdr-text-muted",
           )}
         >
-          {formatTime(timeMs)}
+          <ClockText text={formatTime(timeMs)} />
         </span>
       ) : (
         !finished && (

@@ -148,6 +148,8 @@ impl Attempt {
                 .map(|counter| LiveCounter {
                     counter_name: counter.counter_name.clone(),
                     value: counter.value,
+                    at_ms: counter.at_ms.clone(),
+                    deltas: counter.deltas.clone(),
                 })
                 .collect(),
         }
@@ -211,4 +213,6 @@ impl Serialize for LiveTimer {
 pub struct LiveCounter {
     pub counter_name: String,
     pub value: i32,
+    pub at_ms: Vec<u64>,
+    pub deltas: Vec<i32>,
 }

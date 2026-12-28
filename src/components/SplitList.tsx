@@ -5,6 +5,7 @@ import {
   hasSubsplitStructure,
   type SegmentSplit,
 } from "../lib/subsplits";
+import { ClockText } from "./ClockText";
 import { LiveTime } from "./LiveTime";
 
 export interface SplitProgress {
@@ -43,7 +44,7 @@ export function SplitList({
     let timeDisplay: React.ReactNode = null;
     const completedTime = progress?.times[i];
     if (isCompleted && completedTime != null) {
-      timeDisplay = formatTime(completedTime);
+      timeDisplay = <ClockText text={formatTime(completedTime)} />;
     } else if (isActive && progress.currentSinceMs !== null) {
       timeDisplay = <LiveTime sinceMs={progress.currentSinceMs} />;
     }
@@ -68,9 +69,7 @@ export function SplitList({
           {split.label}
         </span>
         {timeDisplay !== null && (
-          <span
-            className={`shrink-0 text-sm text-sdr-text-primary tabular-nums ${isActive ? "font-bold" : ""}`}
-          >
+          <span className="shrink-0 text-sm font-semibold text-sdr-text-primary tabular-nums">
             {timeDisplay}
           </span>
         )}
@@ -80,7 +79,7 @@ export function SplitList({
 
   return (
     <div className="relative flex min-h-24 flex-1 flex-col gap-0.5 overflow-y-auto px-5">
-      <div className="pointer-events-none sticky top-0 -mb-3 h-3 shrink-0 bg-linear-to-b from-sdr-surface-page to-transparent" />
+      <div className="pointer-events-none sticky top-0 h-3 shrink-0 bg-linear-to-b from-sdr-surface-page to-transparent" />
       {sections.map((section, si) => {
         const named = grouped && section.name != null;
         return (

@@ -1,3 +1,4 @@
+import { ClockText } from "../../components/ClockText";
 import { LiveTime } from "../../components/LiveTime";
 import { SplitList } from "../../components/SplitList";
 import { formatTime } from "../../lib/formatTime";
@@ -25,7 +26,9 @@ export function TrainingRun({ training }: { training: TrainingView }) {
           {attempt && !finished ? (
             <LiveTime sinceMs={attempt.started_at_ms} />
           ) : (
-            formatTime(attempt?.splits[attempt.splits.length - 1] ?? 0)
+            <ClockText
+              text={formatTime(attempt?.splits[attempt.splits.length - 1] ?? 0)}
+            />
           )}
         </span>
       </div>
