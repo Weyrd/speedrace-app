@@ -35,7 +35,9 @@ export default function App() {
   const view = useAppView();
   const { t } = useTranslation("app");
   const screen = view?.screen;
-  const tall = screen?.name === ScreenName.Race && screen.has_splits;
+  const tall =
+    screen?.name === ScreenName.Training ||
+    (screen?.name === ScreenName.Race && screen.has_splits);
 
   useEffect(() => {
     void resizeWindow(tall);
