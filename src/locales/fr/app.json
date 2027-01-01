@@ -125,7 +125,8 @@
     "abandon_message": "Votre course sur {{game}} sera signalée aux modérateurs comme <red>sans VOD</red>."
   },
   "autosplit": {
-    "early_start_tooltip": "Votre timer semble déjà lancé. Réinitialisez-le avant le départ pour éviter une pénalité.",
+    "reset_timer": "Réinitialiser",
+    "early_start_tooltip": "Votre timer est déjà lancé. Cliquez pour l'annuler et éviter une pénalité, puis commencez une nouvelle run au départ.",
     "wasm_connected_tooltip": "Autosplitter WASM connecté",
     "livesplit_connected_tooltip": "LiveSplit connecté",
     "splits_mismatch_tooltip": "Les splits LiveSplit diffèrent de ceux de la race, ils ne seront pas enregistrés",

@@ -41,6 +41,8 @@ pub struct Counters {
     before_start: BTreeMap<String, i64>,
     held: BTreeMap<String, Vec<Sample>>,
     last: HashMap<String, i64>,
+    this_run: HashMap<String, i64>,
+    earlier_runs: HashMap<String, i64>,
 }
 
 impl Counters {
@@ -51,12 +53,25 @@ impl Counters {
         }
     }
 
+    pub fn race_total(&mut self, name: &str, value: i64) -> i64 {
+        self.this_run.insert(name.to_string(), value);
+        self.earlier_runs.get(name).copied().unwrap_or(0) + value
+    }
+
+    pub fn keep_abandoned_run(&mut self) {
+        for (name, value) in self.this_run.drain() {
+            *self.earlier_runs.entry(name).or_default() += value;
+        }
+    }
+
     pub fn hold_until_start(&mut self, name: &str, value: i64) {
+        self.this_run.insert(name.to_string(), value);
         self.before_start.insert(name.to_string(), value);
     }
 
     pub fn forget_before_start(&mut self) {
         self.before_start.clear();
+        self.this_run.clear();
     }
 
     pub fn release_at_start(&mut self, split_index: Option<u32>) -> Vec<Message> {

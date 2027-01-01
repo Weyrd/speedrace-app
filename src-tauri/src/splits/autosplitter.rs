@@ -72,7 +72,7 @@ impl Autosplitter {
 
     pub fn reset(&self) {
         let mut run = lock(&self.run);
-        if run.reset() {
+        if run.stop() {
             let _ = self
                 .updates
                 .send((Source::Autosplitter, Update::Run(run.clone())));
@@ -232,7 +232,7 @@ impl Timer for SplitsTimer {
             let Some(at) = Instant::now().checked_sub(elapsed) else {
                 return false;
             };
-            run.start.is_none() && run.start(Start { at, guessed: true })
+            run.guess_start(at)
         });
     }
 

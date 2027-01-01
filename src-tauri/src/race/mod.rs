@@ -145,9 +145,12 @@ impl Race {
             .find(|source| self.sources[*source as usize].connected)
     }
 
+    fn leading_source(&self) -> Option<Source> {
+        self.source.or_else(|| self.first_connected())
+    }
+
     fn leading(&self) -> Option<&SourceState> {
-        let source = self.source.or_else(|| self.first_connected())?;
-        Some(&self.sources[source as usize])
+        Some(&self.sources[self.leading_source()? as usize])
     }
 
     fn current_start(&self, clock: &Clock) -> Option<Start> {
@@ -191,10 +194,13 @@ impl Race {
             }
             Update::SplitNames { matching } => state.names_match = matching,
             Update::Run(run) => {
-                if state.run.start.is_some() && run.start.is_none() {
+                let is_abandoned = state.run.start.is_some() && run.start.is_none();
+                state.run = run;
+                if is_abandoned && self.source == Some(source) {
+                    self.counters.keep_abandoned_run();
+                } else if is_abandoned {
                     self.counters.forget_before_start();
                 }
-                state.run = run;
             }
             Update::Counter {
                 name,
@@ -351,7 +357,7 @@ impl Race {
             return;
         }
         let sample = Sample {
-            value,
+            value: self.counters.race_total(name, value),
             split_index: Some(split_index as u32),
             at_ms: millis_between(race_start, at),
         };
@@ -621,6 +627,20 @@ pub fn finish_by_hand(app: &AppHandle, lobby_id: &str) {
         };
         if race.can_finish_by_hand() {
             race.finish(&state.clock, Instant::now());
+        }
+    });
+}
+
+pub fn reset_timer(app: &AppHandle, lobby_id: &str) {
+    change(app, |state| {
+        let Some(race) = state.activity.race(lobby_id) else {
+            return;
+        };
+        if race.has_started(&state.clock) {
+            return;
+        }
+        if let (Some(source), Some(engine)) = (race.leading_source(), &race.engine) {
+            engine.reset(source);
         }
     });
 }

@@ -20,6 +20,9 @@ export const stopStream = (lobbyId: string) =>
 
 export const finish = (lobbyId: string) => invoke<void>("finish", { lobbyId });
 
+export const resetTimer = (lobbyId: string) =>
+  invoke<void>("reset_timer", { lobbyId });
+
 export const forfeit = (lobbyId: string) =>
   invoke<void>("forfeit", { lobbyId });
 

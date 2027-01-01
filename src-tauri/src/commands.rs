@@ -26,6 +26,7 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         publish,
         stop_stream,
         finish,
+        reset_timer,
         forfeit,
         leave_result,
         abandon_upload,
@@ -82,6 +83,11 @@ async fn stop_stream(app: AppHandle, lobby_id: String) -> Result<(), String> {
 #[tauri::command]
 fn finish(app: AppHandle, lobby_id: String) {
     race::finish_by_hand(&app, &lobby_id);
+}
+
+#[tauri::command]
+fn reset_timer(app: AppHandle, lobby_id: String) {
+    race::reset_timer(&app, &lobby_id);
 }
 
 #[tauri::command]

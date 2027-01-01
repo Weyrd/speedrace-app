@@ -1,8 +1,10 @@
-import { Radio, TriangleAlert } from "lucide-react";
+import { Radio, RotateCcw, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GameTitle } from "../../components/GameTitle";
 import { AutosplitterIcon, LiveSplitIcon } from "../../components/SourceIcons";
+import { Button } from "../../components/ui/button";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { resetTimer } from "../../core/commands";
 import { RaceType, type RaceView } from "../../models/Race";
 
 const RACE_TYPE_LABEL = {
@@ -52,7 +54,15 @@ export function LobbyHeader({
             {autosplit.livesplit && <LiveSplitIcon />}
             {earlyStart && (
               <Tooltip content={t("autosplit.early_start_tooltip")} side="top">
-                <TriangleAlert className="size-4 text-sdr-danger" />
+                <Button
+                  variant="ghost"
+                  size="tag"
+                  onClick={() => void resetTimer(race.lobby_id)}
+                  className="text-sdr-danger hover:text-sdr-danger"
+                >
+                  <RotateCcw className="size-4" />
+                  {t("autosplit.reset_timer")}
+                </Button>
               </Tooltip>
             )}
             {!autosplit.names_match && (

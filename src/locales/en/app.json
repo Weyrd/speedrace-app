@@ -127,7 +127,8 @@
     "abandon_message": "Your race on {{game}} will be reported to moderators as <red>missing its VOD</red>."
   },
   "autosplit": {
-    "early_start_tooltip": "Your timer looks already running. Reset before the race starts to avoid a penalty.",
+    "reset_timer": "Reset timer",
+    "early_start_tooltip": "Your timer is already running. Click to cancel it and avoid a penalty, then begin a new run at the start.",
     "wasm_connected_tooltip": "WASM autosplitter connected",
     "livesplit_connected_tooltip": "LiveSplit connected",
     "splits_mismatch_tooltip": "LiveSplit splits differ from the race's, splits won't be recorded",

@@ -75,6 +75,15 @@ impl Run {
         true
     }
 
+    pub fn guess_start(&mut self, at: Instant) -> bool {
+        self.start.is_none() && !self.seen_stopped && self.start(Start { at, guessed: true })
+    }
+
+    pub fn stop(&mut self) -> bool {
+        self.seen_stopped = true;
+        self.reset()
+    }
+
     pub fn reset(&mut self) -> bool {
         if !self.is_running() || self.has_race_split() {
             return false;
@@ -88,8 +97,7 @@ impl Run {
         let last_ms =
             std::mem::replace(&mut self.last_poll_ms, poll.index.map(|_| poll.elapsed_ms));
         let Some(index) = poll.index else {
-            self.seen_stopped = true;
-            return self.reset();
+            return self.stop();
         };
         let index = index.min(self.segments);
         let elapsed = Duration::from_millis(poll.elapsed_ms);
